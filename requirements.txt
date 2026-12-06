@@ -13,3 +13,4 @@ fpdf2>=2.7.9
 ics>=0.7.2
 Pillow>=10.0.0
 python-dotenv>=1.0.0
+gTTS>=2.5.0

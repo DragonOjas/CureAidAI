@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -13,6 +14,7 @@ from urllib.parse import urlencode
 
 import requests
 
+from gtts import gTTS
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.tools import tool
@@ -70,6 +72,29 @@ _LANGUAGE_SCRIPT_MAP: dict[str, str] = {
     "Tamil": "Tamil (written in Tamil script, simple everyday spoken Tamil)",
     "Telugu": "Telugu (written in Telugu script, simple everyday spoken Telugu)",
 }
+
+
+_GTTS_LANG_MAP: dict[str, str] = {
+    "English": "en",
+    "Hindi": "hi",
+    "Bengali": "bn",
+    "Tamil": "ta",
+    "Telugu": "te",
+}
+
+
+def text_to_speech_gtts(text: str, language: str = "English") -> bytes:
+    """Convert AI response text into spoken MP3 audio in the selected language via gTTS."""
+    clean = re.sub(r"[*_`#>\-]+", " ", text)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if not clean:
+        raise ValueError("Nothing to read aloud.")
+    lang_code = _GTTS_LANG_MAP.get(language, "en")
+    buf = io.BytesIO()
+    tts = gTTS(text=clean[:3500], lang=lang_code, slow=False)
+    tts.write_to_fp(buf)
+    buf.seek(0)
+    return buf.read()
 
 
 def _lang_spec(language: str) -> str:

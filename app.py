@@ -42,6 +42,7 @@ from services import (
     parse_lab_report,
     run_care_scheduler_agent,
     run_hybrid_triage,
+    text_to_speech_gtts,
     transcribe_audio_to_text,
     transcribe_voice_to_soap,
 )
@@ -900,7 +901,32 @@ with top_demo:
 # ---------------------------------------------------------------------------
 # Helper: Render Stored Assistant Payloads
 # ---------------------------------------------------------------------------
-def _render_assistant_payload(payload: dict[str, Any]) -> None:
+def _build_tts_text(payload: dict[str, Any]) -> str:
+    """Build clean spoken summary text from any assistant response payload."""
+    kind = payload.get("kind", "text")
+    if kind == "triage":
+        tr = payload.get("triage", {})
+        parts = [tr.get("clinical_summary", "")]
+        for k in ("what_to_do", "what_to_avoid", "medicines_to_take", "precautions", "when_to_see_doctor"):
+            parts.extend(tr.get(k, []))
+        if tr.get("when_to_take_medicine"):
+            parts.append(tr["when_to_take_medicine"])
+        return ". ".join(p for p in parts if p)
+    if kind == "lab":
+        return str(payload.get("extraction", {}).get("overall_summary", ""))
+    if kind == "soap":
+        s = payload.get("soap", {})
+        return f"{s.get('subjective', '')}. {s.get('assessment', '')}. {s.get('plan', '')}"
+    if kind == "drug_safety":
+        rep = payload.get("report", {})
+        alerts = [f"{a.get('pair_or_allergen', '')}: {a.get('risk_explanation', '')}" for a in rep.get("alerts", [])]
+        return ". ".join(alerts + rep.get("counseling_points", []))
+    if kind == "scheduler":
+        return str(payload.get("schedule", {}).get("agent_summary", ""))
+    return str(payload.get("content", ""))
+
+
+def _render_assistant_payload(payload: dict[str, Any], msg_idx: int = 0) -> None:
     kind = payload.get("kind", "text")
     if kind == "triage":
         rf = payload["red_flag"]
@@ -1047,6 +1073,19 @@ def _render_assistant_payload(payload: dict[str, Any]) -> None:
     else:
         st.markdown(payload.get("content", ""))
 
+    # gTTS Listen Button in selected language
+    tts_key = f"tts_audio_{msg_idx}_{lang}"
+    if st.button(t["listen_btn"], key=f"btn_tts_{msg_idx}"):
+        try:
+            spoken_txt = _build_tts_text(payload)
+            if spoken_txt:
+                with st.spinner("🔊 ..."):
+                    st.session_state[tts_key] = text_to_speech_gtts(spoken_txt, language=lang)
+        except Exception as exc:
+            st.error(f"TTS Error: {exc}")
+    if st.session_state.get(tts_key):
+        st.audio(st.session_state[tts_key], format="audio/mp3", autoplay=True)
+
 
 # ---------------------------------------------------------------------------
 # Landing Dashboard View (Hidden as soon as user enters Chat Mode)
@@ -1108,12 +1147,12 @@ if not in_chat_mode:
 # Dedicated Chat View (Question -> "CureAI is thinking..." -> Answer -> Search Bar)
 # ---------------------------------------------------------------------------
 if in_chat_mode:
-    for msg in st.session_state.chat_messages:
+    for idx_m, msg in enumerate(st.session_state.chat_messages):
         with st.chat_message(msg["role"]):
             if msg["role"] == "user":
                 st.markdown(msg["content"])
             else:
-                _render_assistant_payload(msg)
+                _render_assistant_payload(msg, msg_idx=idx_m)
 
     if st.session_state.pending_job is not None:
         job = st.session_state.pending_job
@@ -1208,7 +1247,7 @@ if in_chat_mode:
                     }
 
                 thinking_slot.empty()
-                _render_assistant_payload(payload)
+                _render_assistant_payload(payload, msg_idx=len(st.session_state.chat_messages))
                 st.session_state.chat_messages.append(payload)
                 _persist_active_conversation()
             except Exception as exc:
