@@ -258,15 +258,30 @@ def parse_lab_report(
     if filename.lower().endswith(".pdf") or mime_type == "application/pdf":
         reader = PdfReader(io.BytesIO(file_bytes))
         raw_text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
-        if not raw_text:
-            raise ValueError("No selectable text found in PDF. Upload a text-based PDF or report image.")
-        guard = run_ethical_guardrail(raw_text)
-        if not guard.passed:
-            raise ValueError(guard.audit_summary)
-        extraction: LabReportExtraction = llm.invoke(
-            [sys_msg, HumanMessage(content=f"Extract biomarkers from this lab report:\n\n{guard.sanitized_text}")]
+        if raw_text:
+            guard = run_ethical_guardrail(raw_text, max_chars=40000)
+            if not guard.passed:
+                raise ValueError(guard.audit_summary)
+            extraction: LabReportExtraction = llm.invoke(
+                [sys_msg, HumanMessage(content=f"Extract biomarkers from this lab report:\n\n{guard.sanitized_text}")]
+            )
+            telemetry = build_telemetry(f"pypdf + {FLASH_MODEL_NAME}", t0, guard)
+            return extraction, telemetry
+
+        # Scanned/image-based PDF fallback: send PDF directly to Gemini multimodal
+        b64_pdf = base64.b64encode(file_bytes).decode("utf-8")
+        extraction = llm.invoke(
+            [
+                sys_msg,
+                HumanMessage(
+                    content=[
+                        {"type": "text", "text": "Extract all biomarkers, values, units, and status from this PDF lab report."},
+                        {"type": "media", "data": b64_pdf, "mime_type": "application/pdf"},
+                    ]
+                ),
+            ]
         )
-        telemetry = build_telemetry(f"pypdf + {FLASH_MODEL_NAME}", t0, guard)
+        telemetry = build_telemetry(f"{FLASH_MODEL_NAME} Multimodal PDF", t0)
         return extraction, telemetry
 
     b64_img = base64.b64encode(file_bytes).decode("utf-8")
