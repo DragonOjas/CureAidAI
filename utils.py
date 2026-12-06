@@ -60,10 +60,10 @@ class BiomarkerItem(BaseModel):
 
     test_name: str
     value: float
-    unit: str
-    reference_range: str
-    status: Literal["LOW", "NORMAL", "HIGH", "CRITICAL"]
-    clinical_note: str
+    unit: str = ""
+    reference_range: str = "N/A"
+    status: Literal["LOW", "NORMAL", "HIGH", "CRITICAL"] = "NORMAL"
+    clinical_note: str = ""
 
 
 class LabReportExtraction(BaseModel):
@@ -72,7 +72,7 @@ class LabReportExtraction(BaseModel):
     report_date: str = Field(default="Unknown")
     lab_name: str = Field(default="Clinical Laboratory")
     biomarkers: list[BiomarkerItem] = Field(default_factory=list)
-    overall_summary: str
+    overall_summary: str = ""
 
 
 # ---------------------------------------------------------------------------

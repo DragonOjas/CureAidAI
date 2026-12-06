@@ -244,13 +244,15 @@ def parse_lab_report(
 ) -> tuple[LabReportExtraction, TelemetryMeta]:
     """Extract structured biomarkers from a blood test image or PDF."""
     t0 = time.perf_counter()
-    llm = get_flash_llm(temperature=0.0).with_structured_output(LabReportExtraction)
+    # Use a higher max_tokens budget so multi-page reports never truncate JSON mid-output
+    llm = get_flash_llm(temperature=0.0).bind(max_tokens=4096).with_structured_output(LabReportExtraction)
     sys_msg = SystemMessage(
         content=(
             "You are a friendly lab report helper for patients. "
             f"{ZERO_BIAS_PROTOCOL} {_SIMPLE_STYLE_RULE} "
-            "Extract every numeric biomarker with units, reference range, and status "
-            "(LOW, NORMAL, HIGH, CRITICAL). Never invent values not present in the document. "
+            "Extract up to the 20 most important biomarkers (prioritize any HIGH/LOW/CRITICAL results first, "
+            "plus key staples like HbA1c, Glucose, Hemoglobin, Lipid, Thyroid, Kidney/Liver). "
+            "Keep each clinical_note to 1 short sentence. Never invent values not present in the document. "
             f"Write overall_summary and clinical_note in very simple, reassuring {language}."
         )
     )
