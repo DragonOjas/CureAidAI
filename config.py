@@ -15,18 +15,32 @@ from utils import GuardrailResult, TelemetryMeta
 
 load_dotenv()
 
+def _get_config_value(key: str, default: str = "") -> str:
+    """Read configuration from environment/.env or Streamlit Cloud st.secrets."""
+    val = os.getenv(key, "").strip()
+    if val:
+        return val
+    try:
+        secret_val = st.secrets.get(key, "")
+        if secret_val:
+            return str(secret_val).strip()
+    except Exception:
+        pass
+    return default
+
+
 APP_NAME = "CureAI"
 APP_SUBTITLE = "Multimodal AI Healthcare Co-Pilot"
 RED_FLAG_THRESHOLD: float = 0.75
 
-FLASH_MODEL_NAME: str = os.getenv("GEMINI_FLASH_MODEL", "gemini-3.5-flash-lite")
-PRO_MODEL_NAME: str = os.getenv("GEMINI_PRO_MODEL", "gemini-3.5-flash-lite")
+FLASH_MODEL_NAME: str = _get_config_value("GEMINI_FLASH_MODEL", "gemini-3.5-flash-lite")
+PRO_MODEL_NAME: str = _get_config_value("GEMINI_PRO_MODEL", "gemini-3.5-flash-lite")
 
-FIREBASE_API_KEY: str = os.getenv("FIREBASE_API_KEY", "").strip()
-FIREBASE_PROJECT_ID: str = os.getenv("FIREBASE_PROJECT_ID", "").strip()
-FIREBASE_APP_ID: str = os.getenv("FIREBASE_APP_ID", "").strip()
-GOOGLE_OAUTH_CLIENT_ID: str = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
-GOOGLE_OAUTH_CLIENT_SECRET: str = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+FIREBASE_API_KEY: str = _get_config_value("FIREBASE_API_KEY")
+FIREBASE_PROJECT_ID: str = _get_config_value("FIREBASE_PROJECT_ID")
+FIREBASE_APP_ID: str = _get_config_value("FIREBASE_APP_ID")
+GOOGLE_OAUTH_CLIENT_ID: str = _get_config_value("GOOGLE_OAUTH_CLIENT_ID")
+GOOGLE_OAUTH_CLIENT_SECRET: str = _get_config_value("GOOGLE_OAUTH_CLIENT_SECRET")
 
 EMERGENCY_HELPLINES: dict[str, str] = {
     "National Emergency": "112",
@@ -37,11 +51,10 @@ EMERGENCY_HELPLINES: dict[str, str] = {
 
 def require_google_api_key() -> str:
     """Validate that a live Google Gemini API key is configured (zero-hardcoding policy)."""
-    api_key = os.getenv("GOOGLE_API_KEY", "").strip()
+    api_key = _get_config_value("GOOGLE_API_KEY")
     if not api_key or api_key == "your_google_gemini_api_key_here":
         raise ValueError(
-            "Missing GOOGLE_API_KEY in .env. CureAI strictly requires live API execution—please "
-            "configure your Gemini API key."
+            "Missing GOOGLE_API_KEY. Add it to .env (local) or Streamlit Cloud App Settings -> Secrets."
         )
     return api_key
 

@@ -590,13 +590,36 @@ st.markdown(
     [data-testid="stChatMessage"] div {{
         color: {text_main} !important;
     }}
+    [data-testid="stAlert"] {{
+        background-color: {"#1E293B" if is_dark else "#F8FAFC"} !important;
+        border: 1px solid {border_col} !important;
+        border-radius: 12px !important;
+    }}
     [data-testid="stAlert"] p,
     [data-testid="stAlert"] li,
     [data-testid="stAlert"] strong,
     [data-testid="stAlert"] div {{
-        color: #0F172A !important;
+        color: {text_main} !important;
     }}
-    {"[data-testid='stSidebar'] { background-color: #0B1221 !important; border-right: 1px solid #1E293B !important; } [data-testid='stSidebar'] p, [data-testid='stSidebar'] span, [data-testid='stSidebar'] label, [data-testid='stSidebar'] div { color: #F8FAFC !important; }" if is_dark else ""}
+    [data-testid="stSelectbox"] > div > div {{
+        background-color: {card_bg} !important;
+        color: {text_main} !important;
+        border: 1px solid {border_col} !important;
+        border-radius: 999px !important;
+    }}
+    [data-testid="stSelectbox"] span {{
+        color: {text_main} !important;
+    }}
+    [data-testid="stSidebar"] {{
+        background-color: {"#0B1221" if is_dark else "#FFFFFF"} !important;
+        border-right: 1px solid {border_col} !important;
+    }}
+    [data-testid="stSidebar"] p,
+    [data-testid="stSidebar"] span,
+    [data-testid="stSidebar"] label,
+    [data-testid="stSidebar"] div {{
+        color: {text_main} !important;
+    }}
     .tip-card {{
         background: {tip_bg};
         border: 1px solid {tip_bd};
