@@ -590,15 +590,16 @@ st.markdown(
     [data-testid="stChatMessage"] div {{
         color: {text_main} !important;
     }}
-    [data-testid="stAlert"] {{
+    div[data-testid="stAlert"],
+    div[data-testid="stAlertContainer"],
+    div[role="alert"] {{
         background-color: {"#1E293B" if is_dark else "#F8FAFC"} !important;
         border: 1px solid {border_col} !important;
         border-radius: 12px !important;
     }}
-    [data-testid="stAlert"] p,
-    [data-testid="stAlert"] li,
-    [data-testid="stAlert"] strong,
-    [data-testid="stAlert"] div {{
+    div[data-testid="stAlert"] *,
+    div[data-testid="stAlertContainer"] *,
+    div[role="alert"] * {{
         color: {text_main} !important;
     }}
     [data-testid="stSelectbox"] > div > div {{

@@ -16,7 +16,7 @@ from utils import GuardrailResult, TelemetryMeta
 load_dotenv()
 
 def _get_config_value(key: str, default: str = "") -> str:
-    """Read configuration from environment/.env or Streamlit Cloud st.secrets."""
+    """Read configuration from environment/.env or Streamlit Cloud st.secrets (top-level or nested)."""
     val = os.getenv(key, "").strip()
     if val:
         return val
@@ -24,6 +24,9 @@ def _get_config_value(key: str, default: str = "") -> str:
         secret_val = st.secrets.get(key, "")
         if secret_val:
             return str(secret_val).strip()
+        for section in st.secrets.values():
+            if hasattr(section, "get") and section.get(key):
+                return str(section.get(key)).strip()
     except Exception:
         pass
     return default
