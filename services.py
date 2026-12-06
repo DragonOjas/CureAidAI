@@ -304,8 +304,15 @@ def parse_lab_report(
             f"{ZERO_BIAS_PROTOCOL} {_SIMPLE_STYLE_RULE} "
             "Extract up to the 18 most important biomarkers (prioritize any HIGH/LOW/CRITICAL results first, "
             "plus key staples like HbA1c, Glucose, Hemoglobin, Iron, Lipid, Thyroid, Kidney/Liver). "
-            "Keep each clinical_note to 1 short sentence. Never invent values not present in the document. "
-            f"STRICT LANGUAGE RULE: Write overall_summary and every clinical_note 100% in {lang_instruction}."
+            "Keep each clinical_note to 1 short sentence. Never invent values not present in the document.\n"
+            "ALSO fill the 6 practical patient guidance fields based on the report findings:\n"
+            "- what_to_do (simple lifestyle/diet/hydration steps)\n"
+            "- what_to_avoid (foods or habits to avoid based on the report)\n"
+            "- medicines_to_take (safe general support e.g. ORS/dietary foods/OTC only if minor, or 'Discuss targeted supplements/medicines with your doctor')\n"
+            "- when_to_take_medicine (best timing, e.g. after meals or morning)\n"
+            "- precautions (key safety precautions)\n"
+            "- when_to_see_doctor (clear signs or abnormal values needing prompt doctor review)\n"
+            f"STRICT LANGUAGE RULE: Write overall_summary, every clinical_note, and ALL 6 guidance fields 100% in {lang_instruction}."
         )
     )
 

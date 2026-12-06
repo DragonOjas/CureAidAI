@@ -913,7 +913,13 @@ def _build_tts_text(payload: dict[str, Any]) -> str:
             parts.append(tr["when_to_take_medicine"])
         return ". ".join(p for p in parts if p)
     if kind == "lab":
-        return str(payload.get("extraction", {}).get("overall_summary", ""))
+        ext = payload.get("extraction", {})
+        parts = [ext.get("overall_summary", "")]
+        for k in ("what_to_do", "what_to_avoid", "medicines_to_take", "precautions", "when_to_see_doctor"):
+            parts.extend(ext.get(k, []))
+        if ext.get("when_to_take_medicine"):
+            parts.append(ext["when_to_take_medicine"])
+        return ". ".join(p for p in parts if p)
     if kind == "soap":
         s = payload.get("soap", {})
         return f"{s.get('subjective', '')}. {s.get('assessment', '')}. {s.get('plan', '')}"
@@ -1032,6 +1038,20 @@ def _render_assistant_payload(payload: dict[str, Any], msg_idx: int = 0) -> None
                 return styles.get(val, "")
 
             st.dataframe(df.style.map(_status_style, subset=["status"]), use_container_width=True)
+
+        def _render_lab_sec(heading: str, items: list[str]) -> None:
+            if items:
+                st.markdown(f"**{heading}**")
+                for it in items:
+                    st.markdown(f"- {it}")
+
+        _render_lab_sec(t["triage_actions"], ext.get("what_to_do", []))
+        _render_lab_sec(t["triage_avoid"], ext.get("what_to_avoid", []))
+        _render_lab_sec(t["triage_meds"], ext.get("medicines_to_take", []))
+        if ext.get("when_to_take_medicine"):
+            st.markdown(f"**{t['triage_when_med']}** {ext['when_to_take_medicine']}")
+        _render_lab_sec(t["triage_precautions"], ext.get("precautions", []))
+        _render_lab_sec(t["triage_doctor"], ext.get("when_to_see_doctor", []))
 
     elif kind == "soap":
         soap = payload["soap"]

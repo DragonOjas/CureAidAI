@@ -71,12 +71,18 @@ class BiomarkerItem(BaseModel):
 
 
 class LabReportExtraction(BaseModel):
-    """Structured blood test extraction."""
+    """Structured blood test extraction + patient-friendly 6-part action plan."""
 
     report_date: str = Field(default="Unknown")
     lab_name: str = Field(default="Clinical Laboratory")
     biomarkers: list[BiomarkerItem] = Field(default_factory=list)
     overall_summary: str = ""
+    what_to_do: list[str] = Field(default_factory=list)
+    what_to_avoid: list[str] = Field(default_factory=list)
+    medicines_to_take: list[str] = Field(default_factory=list)
+    when_to_take_medicine: str = ""
+    precautions: list[str] = Field(default_factory=list)
+    when_to_see_doctor: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
