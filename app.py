@@ -620,6 +620,10 @@ st.markdown(
     [data-testid="stSidebar"] div {{
         color: {text_main} !important;
     }}
+    [data-testid="stSidebar"] button[kind="primary"],
+    [data-testid="stSidebar"] button[kind="primary"] * {{
+        color: #FFFFFF !important;
+    }}
     .tip-card {{
         background: {tip_bg};
         border: 1px solid {tip_bd};
