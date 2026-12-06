@@ -20,6 +20,7 @@ from config import (
     FIREBASE_API_KEY,
     FIREBASE_APP_ID,
     FIREBASE_PROJECT_ID,
+    GOOGLE_OAUTH_CLIENT_ID,
     render_telemetry_and_disclaimer,
 )
 from services import (
@@ -148,6 +149,24 @@ def _persist_active_conversation() -> None:
         pass
 
 
+def _get_app_base_url() -> str:
+    """Return the active app origin (works on both localhost and Streamlit Cloud)."""
+    try:
+        headers = st.context.headers
+        origin = headers.get("Origin")
+        if origin:
+            return str(origin).rstrip("/")
+        host = headers.get("Host")
+        if host:
+            proto = headers.get("X-Forwarded-Proto") or (
+                "http" if "localhost" in host or "127.0.0.1" in host else "https"
+            )
+            return f"{proto}://{host}".rstrip("/")
+    except Exception:
+        pass
+    return "http://localhost:8501"
+
+
 # Handle Firebase Google Popup callback params
 if "fb_token" in st.query_params and st.session_state.auth_user is None:
     _on_user_signed_in(
@@ -172,7 +191,9 @@ elif "id_token" in st.query_params and st.session_state.auth_user is None:
 elif "code" in st.query_params and st.session_state.auth_user is None:
     try:
         oauth_code = str(st.query_params["code"])
-        _on_user_signed_in(exchange_google_code_for_firebase(oauth_code))
+        _on_user_signed_in(
+            exchange_google_code_for_firebase(oauth_code, redirect_uri=_get_app_base_url())
+        )
         st.query_params.clear()
         st.toast("Signed in with Google!", icon="✅")
     except Exception as exc:
@@ -262,11 +283,17 @@ document.getElementById("retry").addEventListener("click", runSignIn);
 def _open_auth_dialog() -> None:
     st.caption("Sync your medical chat history and medication reminders securely across devices.")
 
-    if FIREBASE_API_KEY and FIREBASE_PROJECT_ID:
+    base_url = _get_app_base_url()
+    if GOOGLE_OAUTH_CLIENT_ID:
+        oauth_url = get_google_oauth_url(redirect_uri=base_url)
+        st.link_button("🔵  Continue with Google", oauth_url, use_container_width=True)
+    elif FIREBASE_API_KEY and FIREBASE_PROJECT_ID and ("localhost" in base_url or "127.0.0.1" in base_url):
         auth_port = _start_google_auth_server()
         st.link_button("🔵  Continue with Google", f"http://localhost:{auth_port}", use_container_width=True)
+    elif FIREBASE_API_KEY and FIREBASE_PROJECT_ID:
+        st.info("Add `GOOGLE_OAUTH_CLIENT_ID` in Streamlit Secrets to enable Google Sign-In on hosted deployments.")
     else:
-        st.info("Add `FIREBASE_API_KEY` and `FIREBASE_PROJECT_ID` in `.env` to enable Google Sign-In.")
+        st.info("Add `GOOGLE_OAUTH_CLIENT_ID` (or `FIREBASE_API_KEY` and `FIREBASE_PROJECT_ID`) in `.env` / Secrets to enable Google Sign-In.")
 
     st.markdown(
         "<div style='display:flex;align-items:center;gap:10px;margin:0.75rem 0;color:#94A3B8;font-size:0.74rem;font-weight:600;'>"
