@@ -1,0 +1,794 @@
+"""LangChain, Gemini, and Hugging Face clinical services for all 6 CureAI MVP features."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from urllib.parse import urlencode
+
+import requests
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain_core.tools import tool
+from pypdf import PdfReader
+
+try:
+    from langchain_classic.agents import AgentExecutor, create_tool_calling_agent
+    from langchain_classic.memory import ConversationBufferMemory
+except ImportError:  # pragma: no cover - fallback for langchain 0.3.x
+    from langchain.agents import AgentExecutor, create_tool_calling_agent
+    from langchain.memory import ConversationBufferMemory
+
+from config import (
+    FIREBASE_API_KEY,
+    FIREBASE_PROJECT_ID,
+    FLASH_MODEL_NAME,
+    GOOGLE_OAUTH_CLIENT_ID,
+    GOOGLE_OAUTH_CLIENT_SECRET,
+    PRO_MODEL_NAME,
+    RED_FLAG_THRESHOLD,
+    ZERO_BIAS_PROTOCOL,
+    build_telemetry,
+    get_flash_llm,
+    get_pro_llm,
+    get_red_flag_classifier,
+    run_ethical_guardrail,
+)
+from utils import (
+    CalendarEventSpec,
+    CareScheduleResult,
+    DrugSafetyReport,
+    LabReportExtraction,
+    RedFlagResult,
+    SOAPNote,
+    TelemetryMeta,
+    TriageResponse,
+    build_ics_string,
+)
+
+
+_SIMPLE_STYLE_RULE = (
+    "COMMUNICATION STYLE (CRITICAL): Write for a regular patient, NOT a doctor. "
+    "Use very simple, everyday words (6th-grade reading level). Avoid heavy medical jargon; "
+    "if you must mention a medical term, explain it simply in parentheses. "
+    "Keep sentences short and warm. Use short bullet points so it is effortless to read. "
+    "If responding in Hindi, use natural, everyday spoken Hindi (not overly formal Sanskritized words)."
+)
+
+
+def _extract_text(content: Any) -> str:
+    """Extract clean plain text from LangChain/Gemini string or multimodal block lists."""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = [
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        return "".join(parts).strip()
+    return str(content).strip()
+
+
+# ---------------------------------------------------------------------------
+# Voice-to-Text & Smart Auto-Router
+# ---------------------------------------------------------------------------
+def transcribe_audio_to_text(
+    audio_bytes: bytes,
+    mime_type: str = "audio/wav",
+    language: str = "English",
+) -> tuple[str, TelemetryMeta]:
+    """Transcribe spoken audio into plain text using Gemini 1.5 Flash."""
+    t0 = time.perf_counter()
+    llm = get_flash_llm(temperature=0.0)
+    b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
+    msg = llm.invoke(
+        [
+            SystemMessage(
+                content=(
+                    f"You are a precise medical speech-to-text transcriber. Transcribe the user's audio "
+                    f"verbatim in {language}. Output ONLY the transcribed text, with no extra commentary."
+                )
+            ),
+            HumanMessage(
+                content=[
+                    {"type": "text", "text": "Transcribe this audio."},
+                    {"type": "media", "data": b64_audio, "mime_type": mime_type},
+                ]
+            ),
+        ]
+    )
+    transcript = _extract_text(msg.content)
+    telemetry = build_telemetry(f"{FLASH_MODEL_NAME} Voice-to-Text", t0)
+    return transcript, telemetry
+
+
+def detect_clinical_intent(text: str, has_files: bool = False) -> str:
+    """Automatically select the best CureAI clinical feature from user input."""
+    if has_files:
+        return "lab_parser"
+
+    low = text.lower()
+    if any(
+        kw in low
+        for kw in (
+            "soap note", "consultation", "transcribe", "scribe",
+            "सोप नोट", "परामर्श",
+        )
+    ):
+        return "voice_soap"
+
+    if any(
+        kw in low
+        for kw in (
+            "schedule", "calendar", ".ics", "reminder", "appointment", "follow-up", "followup",
+            "शेड्यूल", "कैलेंडर", "रिमाइंडर", "अपॉइंटमेंट",
+        )
+    ):
+        return "scheduler"
+
+    if any(
+        kw in low
+        for kw in (
+            "interaction", "allergy", "allergic", "safe to take", "with metformin", "amoxicillin",
+            "ibuprofen", "penicillin", "sulfa", "precautions", "antibiotics", "drug safety",
+            "दवा", "एलर्जी", "इंटरैक्शन", "एंटीबायोटिक्स", "सावधानि",
+        )
+    ):
+        return "drug_safety"
+
+    if any(
+        kw in low
+        for kw in (
+            "pain", "fever", "chest", "breath", "shortness", "dizzy", "dizziness", "cough",
+            "bleeding", "headache", "rash", "vomiting", "sweats", "symptom", "ache", "fatigue",
+            "snake", "bite", "broken", "fracture", "stomach", "acidity", "cold", "burn", "cut",
+            "बुखार", "दर्द", "सीने", "सांस", "चक्कर", "खांसी", "लक्षण", "थकान",
+            "सांप", "खून", "हड्डी", "चोट", "पेट", "सिरदर्द",
+        )
+    ):
+        return "triage"
+
+    return "copilot"
+
+
+# ---------------------------------------------------------------------------
+# Feature 1: Hybrid Red-Flag Triage Engine (Local HF + Gemini 1.5 Pro)
+# ---------------------------------------------------------------------------
+def run_hybrid_triage(
+    symptom_text: str,
+    patient_profile: dict[str, Any] | None = None,
+    language: str = "English",
+) -> tuple[RedFlagResult, TriageResponse, TelemetryMeta]:
+    """Run local HF zero-shot red-flag classification, then Gemini 1.5 Pro structured synthesis."""
+    t0 = time.perf_counter()
+    guard = run_ethical_guardrail(symptom_text)
+    if not guard.passed:
+        raise ValueError(guard.audit_summary)
+
+    classifier = get_red_flag_classifier()
+    labels = [
+        "life-threatening medical emergency requiring immediate ER care",
+        "urgent symptom requiring same-day doctor evaluation",
+        "routine or mild symptom suitable for home monitoring",
+    ]
+    hf_out = classifier(guard.sanitized_text, candidate_labels=labels, multi_label=False)
+    scores_map = {lbl: round(float(sc), 4) for lbl, sc in zip(hf_out["labels"], hf_out["scores"])}
+    emergency_score = scores_map.get(labels[0], 0.0)
+
+    red_flag = RedFlagResult(
+        emergency_score=emergency_score,
+        top_label=hf_out["labels"][0],
+        all_scores=scores_map,
+        is_emergency=emergency_score > RED_FLAG_THRESHOLD,
+    )
+
+    patient_ctx = ""
+    if patient_profile:
+        patient_ctx = (
+            f"Patient: Age {patient_profile.get('age')}, Sex {patient_profile.get('sex')}, "
+            f"Conditions: {', '.join(patient_profile.get('chronic_conditions', []))}, "
+            f"Vitals: {patient_profile.get('vitals', {})}."
+        )
+
+    llm = get_pro_llm(temperature=0.1).with_structured_output(TriageResponse)
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            (
+                "system",
+                "You are CureAI, a kind and practical Indian household health helper. "
+                f"{ZERO_BIAS_PROTOCOL} {_SIMPLE_STYLE_RULE} "
+                "STRICT CLINICAL RULES:\n"
+                "1. MINOR EVERYDAY ISSUES (e.g., mild fever, headache, mild stomach acidity/gas, body ache, mild cold): "
+                "Suggest common Indian household OTC/first-aid options (e.g., Paracetamol/Crocin/Dolo for fever or headache, "
+                "ORS/Electral for hydration, Digene/Gelusil for acidity, warm water/rest) ONLY after checking the patient's "
+                "documented allergies & chronic conditions, and advise seeing a doctor if it lasts >2 days.\n"
+                "2. SERIOUS OR EMERGENCY CASES (e.g., snake bite, broken leg/fracture, heavy bleeding, chest pain, breathing trouble): "
+                "DO NOT recommend home medicines. Set urgency_level='EMERGENCY' (or 'URGENT'), give clear immediate first-aid "
+                "steps (e.g., snake bite: keep calm & still, immobilize limb, do NOT cut/suck/tie tight tourniquet, rush for anti-venom; "
+                "bleeding: firm direct pressure with clean cloth; broken leg: do not straighten, immobilize & rush to ER), and tell them "
+                "to go to the hospital/doctor or call 112 / 108 immediately.\n"
+                "Respond in {language} (keep urgency_level enum in English). "
+                "Local HF Red-Flag Signal: is_emergency={is_emergency}, score={score}.",
+            ),
+            ("human", "{patient_ctx}\n\nReported Symptoms:\n{symptoms}"),
+        ]
+    )
+    triage_res: TriageResponse = (prompt | llm).invoke(
+        {
+            "language": language,
+            "is_emergency": red_flag.is_emergency,
+            "score": red_flag.emergency_score,
+            "patient_ctx": patient_ctx,
+            "symptoms": guard.sanitized_text,
+        }
+    )
+    telemetry = build_telemetry(f"Local HF BART-MNLI + {PRO_MODEL_NAME}", t0, guard)
+    return red_flag, triage_res, telemetry
+
+
+# ---------------------------------------------------------------------------
+# Feature 2: Lab Report Vision & PDF Parser (Gemini 1.5 Flash)
+# ---------------------------------------------------------------------------
+def parse_lab_report(
+    file_bytes: bytes,
+    filename: str,
+    mime_type: str,
+    language: str = "English",
+) -> tuple[LabReportExtraction, TelemetryMeta]:
+    """Extract structured biomarkers from a blood test image or PDF."""
+    t0 = time.perf_counter()
+    llm = get_flash_llm(temperature=0.0).with_structured_output(LabReportExtraction)
+    sys_msg = SystemMessage(
+        content=(
+            "You are a friendly lab report helper for patients. "
+            f"{ZERO_BIAS_PROTOCOL} {_SIMPLE_STYLE_RULE} "
+            "Extract every numeric biomarker with units, reference range, and status "
+            "(LOW, NORMAL, HIGH, CRITICAL). Never invent values not present in the document. "
+            f"Write overall_summary and clinical_note in very simple, reassuring {language}."
+        )
+    )
+
+    if filename.lower().endswith(".pdf") or mime_type == "application/pdf":
+        reader = PdfReader(io.BytesIO(file_bytes))
+        raw_text = "\n".join(page.extract_text() or "" for page in reader.pages).strip()
+        if not raw_text:
+            raise ValueError("No selectable text found in PDF. Upload a text-based PDF or report image.")
+        guard = run_ethical_guardrail(raw_text)
+        if not guard.passed:
+            raise ValueError(guard.audit_summary)
+        extraction: LabReportExtraction = llm.invoke(
+            [sys_msg, HumanMessage(content=f"Extract biomarkers from this lab report:\n\n{guard.sanitized_text}")]
+        )
+        telemetry = build_telemetry(f"pypdf + {FLASH_MODEL_NAME}", t0, guard)
+        return extraction, telemetry
+
+    b64_img = base64.b64encode(file_bytes).decode("utf-8")
+    extraction = llm.invoke(
+        [
+            sys_msg,
+            HumanMessage(
+                content=[
+                    {"type": "text", "text": "Extract all biomarkers, values, units, and status from this lab report."},
+                    {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64_img}"}},
+                ]
+            ),
+        ]
+    )
+    telemetry = build_telemetry(f"{FLASH_MODEL_NAME} Vision", t0)
+    return extraction, telemetry
+
+
+# ---------------------------------------------------------------------------
+# Feature 3: Ambient Voice-to-SOAP Note Scribe (Gemini 1.5 Flash)
+# ---------------------------------------------------------------------------
+def transcribe_voice_to_soap(
+    audio_bytes: bytes,
+    mime_type: str = "audio/wav",
+    extra_context: str = "",
+    language: str = "English",
+) -> tuple[SOAPNote, TelemetryMeta]:
+    """Transcribe live audio into a structured clinical SOAP Note."""
+    t0 = time.perf_counter()
+    guard = None
+    ctx_clause = ""
+    if extra_context.strip():
+        guard = run_ethical_guardrail(extra_context)
+        if not guard.passed:
+            raise ValueError(guard.audit_summary)
+        ctx_clause = f"\nAdditional context: {guard.sanitized_text}"
+
+    llm = get_flash_llm(temperature=0.1).with_structured_output(SOAPNote)
+    b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
+    soap: SOAPNote = llm.invoke(
+        [
+            SystemMessage(
+                content=(
+                    "You are an Ambient Clinical Documentation Scribe. "
+                    f"{ZERO_BIAS_PROTOCOL} "
+                    f"Listen to the audio and produce a concise, structured clinical SOAP Note in {language} "
+                    "(Subjective, Objective, Assessment, Plan, Follow-up)."
+                )
+            ),
+            HumanMessage(
+                content=[
+                    {"type": "text", "text": f"Transcribe and format this consultation into a SOAP Note.{ctx_clause}"},
+                    {"type": "media", "data": b64_audio, "mime_type": mime_type},
+                ]
+            ),
+        ]
+    )
+    telemetry = build_telemetry(f"{FLASH_MODEL_NAME} Multimodal Audio", t0, guard)
+    return soap, telemetry
+
+
+# ---------------------------------------------------------------------------
+# Feature 4: Drug-to-Drug & Allergy Interaction Checker (Gemini 1.5 Pro)
+# ---------------------------------------------------------------------------
+def check_drug_interactions(
+    new_medications_text: str,
+    patient_profile: dict[str, Any] | None = None,
+    language: str = "English",
+) -> tuple[DrugSafetyReport, TelemetryMeta]:
+    """Compare proposed medications against active allergies and current prescriptions."""
+    t0 = time.perf_counter()
+    guard = run_ethical_guardrail(new_medications_text)
+    if not guard.passed:
+        raise ValueError(guard.audit_summary)
+
+    allergies = patient_profile.get("allergies", []) if patient_profile else []
+    active_meds = patient_profile.get("active_medications", []) if patient_profile else []
+    conditions = patient_profile.get("chronic_conditions", []) if patient_profile else []
+
+    active_str = ", ".join(f"{m.get('name')} {m.get('dosage')}" for m in active_meds) or "None"
+    llm = get_pro_llm(temperature=0.0).with_structured_output(DrugSafetyReport)
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            (
+                "system",
+                "You are CureAI, a helpful medicine safety checker for patients. "
+                f"{ZERO_BIAS_PROTOCOL} {_SIMPLE_STYLE_RULE} "
+                f"Check the new medicine(s) against the patient's allergies, current medicines, and conditions. "
+                f"Explain any risk in very plain, easy-to-understand {language} "
+                "(keep severity and overall_risk enum values in English).",
+            ),
+            (
+                "human",
+                "Proposed Medication(s): {new_meds}\n"
+                "Documented Allergies: {allergies}\n"
+                "Current Active Medications: {active_meds}\n"
+                "Chronic Conditions: {conditions}",
+            ),
+        ]
+    )
+    report: DrugSafetyReport = (prompt | llm).invoke(
+        {
+            "new_meds": guard.sanitized_text,
+            "allergies": ", ".join(allergies) if allergies else "None reported",
+            "active_meds": active_str,
+            "conditions": ", ".join(conditions) if conditions else "None reported",
+        }
+    )
+    telemetry = build_telemetry(f"LangChain Safety Chain + {PRO_MODEL_NAME}", t0, guard)
+    return report, telemetry
+
+
+# ---------------------------------------------------------------------------
+# Feature 5: Continuous Health Q&A Chatbot (ConversationBufferMemory)
+# ---------------------------------------------------------------------------
+def create_copilot_memory() -> ConversationBufferMemory:
+    """Initialize ConversationBufferMemory for the Health Q&A Chatbot."""
+    return ConversationBufferMemory(memory_key="chat_history", return_messages=True)
+
+
+def ask_health_copilot(
+    user_query: str,
+    memory: ConversationBufferMemory,
+    patient_profile: dict[str, Any] | None = None,
+    language: str = "English",
+) -> tuple[str, TelemetryMeta]:
+    """Answer open-ended health questions contextually with strict medical guardrails."""
+    t0 = time.perf_counter()
+    guard = run_ethical_guardrail(user_query)
+    if not guard.passed:
+        raise ValueError(guard.audit_summary)
+
+    profile_ctx = "No patient profile loaded."
+    if patient_profile:
+        profile_ctx = (
+            f"Patient: {patient_profile.get('name')} ({patient_profile.get('age')}y {patient_profile.get('sex')}), "
+            f"Conditions: {', '.join(patient_profile.get('chronic_conditions', []))}, "
+            f"Allergies: {', '.join(patient_profile.get('allergies', []))}, "
+            f"Meds: {[m.get('name') for m in patient_profile.get('active_medications', [])]}"
+        )
+
+    llm = get_flash_llm(temperature=0.25)
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            (
+                "system",
+                "You are CureAI, a warm, friendly AI Health Assistant. "
+                f"{ZERO_BIAS_PROTOCOL} {_SIMPLE_STYLE_RULE} "
+                "FORMAT YOUR ANSWER LIKE THIS:\n"
+                "1. Start with a 1-sentence **Quick Answer** in bold.\n"
+                "2. For minor issues (mild fever, headache, stomach acidity), mention safe common Indian household OTC/home care "
+                "(e.g., Paracetamol, ORS, Digene) while respecting the patient's allergies. For serious injuries (broken leg, "
+                "heavy bleeding, snake bite, chest pain), NEVER suggest home medicines—give immediate first-aid steps and urge "
+                "going to a doctor/hospital (112 / 108) immediately.\n"
+                "3. Give **3 to 4 short, easy bullet points** (max 1-2 lines each).\n"
+                "4. End with 1 short **Next Step** line.\n"
+                "Always respond in simple {language}.\n"
+                f"Active Patient Context: {profile_ctx}",
+            ),
+            MessagesPlaceholder(variable_name="chat_history"),
+            ("human", "{input}"),
+        ]
+    )
+    history = memory.load_memory_variables({}).get("chat_history", [])
+    response = (prompt | llm).invoke(
+        {"language": language, "chat_history": history, "input": guard.sanitized_text}
+    )
+    reply_text = _extract_text(response.content)
+    memory.save_context({"input": guard.sanitized_text}, {"output": reply_text})
+
+    telemetry = build_telemetry(f"LangChain ConversationBufferMemory + {FLASH_MODEL_NAME}", t0, guard)
+    return reply_text, telemetry
+
+
+# ---------------------------------------------------------------------------
+# Feature 6: Agentic Appointment & Calendar Scheduler (@tool Agent + .ics)
+# ---------------------------------------------------------------------------
+def run_care_scheduler_agent(
+    schedule_request: str,
+    patient_profile: dict[str, Any] | None = None,
+    language: str = "English",
+) -> tuple[CareScheduleResult, TelemetryMeta]:
+    """Use a LangChain @tool-calling agent to parse timings/follow-ups into an .ics file."""
+    t0 = time.perf_counter()
+    guard = run_ethical_guardrail(schedule_request)
+    if not guard.passed:
+        raise ValueError(guard.audit_summary)
+
+    captured: list[CalendarEventSpec] = []
+
+    @tool
+    def add_calendar_event(
+        title: str,
+        description: str,
+        hour_24: int = 8,
+        minute: int = 0,
+        duration_minutes: int = 15,
+        recurrence_days: int = 7,
+    ) -> str:
+        """Schedule a medication reminder or follow-up appointment in the patient's .ics calendar."""
+        start_dt = datetime.now().replace(
+            hour=max(0, min(23, hour_24)),
+            minute=max(0, min(59, minute)),
+            second=0,
+            microsecond=0,
+        ) + timedelta(days=1)
+        spec = CalendarEventSpec(
+            title=title,
+            description=description,
+            start_iso=start_dt.isoformat(),
+            duration_minutes=max(5, min(240, duration_minutes)),
+            recurrence_days=max(1, min(30, recurrence_days)),
+        )
+        captured.append(spec)
+        return f"Added '{title}' at {spec.start_iso} for {spec.recurrence_days} day(s)."
+
+    meds_ctx = (
+        f"Active Medications: {patient_profile.get('active_medications', [])}"
+        if patient_profile
+        else "No active medications preloaded."
+    )
+    patient_name = patient_profile.get("name", "Patient") if patient_profile else "Patient"
+
+    llm = get_flash_llm(temperature=0.0)
+    tools = [add_calendar_event]
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            (
+                "system",
+                "You are CureAI's Agentic Care Scheduler. "
+                f"{ZERO_BIAS_PROTOCOL} "
+                "Call `add_calendar_event` for each medication dose timing or follow-up appointment "
+                f"mentioned in the request/active medications, then summarize the created schedule in {language}.",
+            ),
+            ("human", "{meds_ctx}\n\nScheduling Request:\n{request}"),
+            MessagesPlaceholder(variable_name="agent_scratchpad"),
+        ]
+    )
+    agent = create_tool_calling_agent(llm, tools, prompt)
+    executor = AgentExecutor(agent=agent, tools=tools, verbose=False, max_iterations=10)
+    out = executor.invoke({"meds_ctx": meds_ctx, "request": guard.sanitized_text})
+
+    ics_text = build_ics_string(captured, patient_name=patient_name) if captured else ""
+    result = CareScheduleResult(
+        agent_summary=_extract_text(out.get("output", "Schedule generated.")),
+        events=captured,
+        ics_content=ics_text,
+    )
+    telemetry = build_telemetry(f"LangChain @tool Agent + {FLASH_MODEL_NAME} + ics", t0, guard)
+    return result, telemetry
+
+
+# ---------------------------------------------------------------------------
+# Firebase Authentication (Email, Phone OTP, Google) & Cloud Firestore DB
+# ---------------------------------------------------------------------------
+def _require_firebase_key() -> str:
+    if not FIREBASE_API_KEY:
+        raise ValueError(
+            "Missing FIREBASE_API_KEY in .env. Please add your Firebase Web API Key to enable login."
+        )
+    return FIREBASE_API_KEY
+
+
+def firebase_email_auth(email: str, password: str, is_signup: bool = False) -> dict[str, Any]:
+    """Sign in or create an account using Firebase Email & Password REST API."""
+    api_key = _require_firebase_key()
+    endpoint = "accounts:signUp" if is_signup else "accounts:signInWithPassword"
+    url = f"https://identitytoolkit.googleapis.com/v1/{endpoint}?key={api_key}"
+    resp = requests.post(
+        url,
+        json={"email": email.strip(), "password": password, "returnSecureToken": True},
+        timeout=15,
+    )
+    data = resp.json()
+    if not resp.ok:
+        msg = data.get("error", {}).get("message", "Authentication failed")
+        raise ValueError(f"Firebase Auth Error: {msg}")
+    return {
+        "uid": data["localId"],
+        "email": data.get("email", email),
+        "id_token": data["idToken"],
+        "refresh_token": data.get("refreshToken", ""),
+        "provider": "email",
+    }
+
+
+def firebase_send_phone_otp(phone_number: str) -> str:
+    """Send SMS OTP verification code via Firebase Phone Auth REST API."""
+    api_key = _require_firebase_key()
+    url = f"https://identitytoolkit.googleapis.com/v1/accounts:sendVerificationCode?key={api_key}"
+    resp = requests.post(url, json={"phoneNumber": phone_number.strip()}, timeout=15)
+    data = resp.json()
+    if not resp.ok:
+        msg = data.get("error", {}).get("message", "Failed to send OTP")
+        raise ValueError(f"Firebase Phone Error: {msg}")
+    return str(data["sessionInfo"])
+
+
+def get_google_oauth_url(redirect_uri: str = "http://localhost:8501") -> str:
+    """Build Google OAuth 2.0 URL (uses code flow if secret is set, else secret-free id_token flow)."""
+    if not GOOGLE_OAUTH_CLIENT_ID:
+        raise ValueError("Missing GOOGLE_OAUTH_CLIENT_ID in .env for Google Sign-In.")
+    if GOOGLE_OAUTH_CLIENT_SECRET:
+        params = urlencode(
+            {
+                "client_id": GOOGLE_OAUTH_CLIENT_ID,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": "openid email profile",
+                "access_type": "offline",
+                "prompt": "select_account",
+            }
+        )
+    else:
+        params = urlencode(
+            {
+                "client_id": GOOGLE_OAUTH_CLIENT_ID,
+                "redirect_uri": redirect_uri,
+                "response_type": "id_token",
+                "scope": "openid email profile",
+                "nonce": "cureai2026",
+                "prompt": "select_account",
+            }
+        )
+    return f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
+
+
+def exchange_google_code_for_firebase(code: str, redirect_uri: str = "http://localhost:8501") -> dict[str, Any]:
+    """Exchange Google OAuth authorization code for an ID token, then sign in to Firebase."""
+    if not GOOGLE_OAUTH_CLIENT_ID or not GOOGLE_OAUTH_CLIENT_SECRET:
+        raise ValueError("Missing GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET in .env.")
+    tok_resp = requests.post(
+        "https://oauth2.googleapis.com/token",
+        data={
+            "code": code,
+            "client_id": GOOGLE_OAUTH_CLIENT_ID,
+            "client_secret": GOOGLE_OAUTH_CLIENT_SECRET,
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+        },
+        timeout=15,
+    )
+    tok_data = tok_resp.json()
+    if not tok_resp.ok or "id_token" not in tok_data:
+        raise ValueError(f"Google OAuth Error: {tok_data.get('error_description', 'Token exchange failed')}")
+    return firebase_google_signin(tok_data["id_token"])
+
+
+def firebase_verify_phone_otp(session_info: str, otp_code: str) -> dict[str, Any]:
+    """Verify SMS OTP code and sign in via Firebase Phone Auth REST API."""
+    api_key = _require_firebase_key()
+    url = f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithPhoneNumber?key={api_key}"
+    resp = requests.post(
+        url,
+        json={"sessionInfo": session_info, "code": otp_code.strip()},
+        timeout=15,
+    )
+    data = resp.json()
+    if not resp.ok:
+        msg = data.get("error", {}).get("message", "OTP verification failed")
+        raise ValueError(f"Firebase Phone Error: {msg}")
+    return {
+        "uid": data["localId"],
+        "phone": data.get("phoneNumber", ""),
+        "id_token": data["idToken"],
+        "refresh_token": data.get("refreshToken", ""),
+        "provider": "phone",
+    }
+
+
+def firebase_google_signin(google_id_token: str) -> dict[str, Any]:
+    """Exchange a Google OAuth ID token for a Firebase Auth session."""
+    api_key = _require_firebase_key()
+    url = f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key={api_key}"
+    resp = requests.post(
+        url,
+        json={
+            "postBody": f"id_token={google_id_token.strip()}&providerId=google.com",
+            "requestUri": "http://localhost:8501",
+            "returnIdpCredential": True,
+            "returnSecureToken": True,
+        },
+        timeout=15,
+    )
+    data = resp.json()
+    if not resp.ok:
+        msg = data.get("error", {}).get("message", "Google Sign-In failed")
+        raise ValueError(f"Firebase Google Auth Error: {msg}")
+    return {
+        "uid": data["localId"],
+        "email": data.get("email", data.get("displayName", "Google User")),
+        "id_token": data["idToken"],
+        "refresh_token": data.get("refreshToken", ""),
+        "provider": "google",
+    }
+
+
+def generate_conversation_title(first_message: str, language: str = "English") -> str:
+    """Generate a concise 3-5 word AI title for a conversation from the user's first message."""
+    try:
+        llm = get_flash_llm(temperature=0.2)
+        msg = llm.invoke(
+            [
+                SystemMessage(
+                    content=(
+                        f"Summarize the user's health question into a short 3-5 word conversation title in {language}. "
+                        "Output ONLY the title, no quotes or punctuation."
+                    )
+                ),
+                HumanMessage(content=first_message[:300]),
+            ]
+        )
+        title = _extract_text(msg.content).strip(" \"'.,")
+        return title[:48] if title else first_message[:36]
+    except Exception:
+        return first_message[:36].strip() or "Health Chat"
+
+
+def firestore_save_conversation(
+    uid: str,
+    id_token: str,
+    conv_id: str,
+    title: str,
+    messages: list[dict[str, Any]],
+) -> None:
+    """Upsert a full named conversation under users/{uid}/conversations/{conv_id}."""
+    if not FIREBASE_PROJECT_ID or not id_token or not conv_id:
+        return
+    serializable_msgs: list[dict[str, Any]] = []
+    for m in messages:
+        clean = {k: v for k, v in m.items() if k != "telemetry"}
+        serializable_msgs.append(clean)
+
+    url = (
+        f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}"
+        f"/databases/(default)/documents/users/{uid}/conversations/{conv_id}"
+    )
+    body = {
+        "fields": {
+            "title": {"stringValue": title},
+            "messages_json": {"stringValue": json.dumps(serializable_msgs)[:90000]},
+            "updated_at": {"timestampValue": datetime.now(timezone.utc).isoformat()},
+        }
+    }
+    requests.patch(url, headers={"Authorization": f"Bearer {id_token}"}, json=body, timeout=10)
+
+
+def firestore_load_conversations(uid: str, id_token: str) -> dict[str, dict[str, Any]]:
+    """Load all saved named conversations for a signed-in user from Cloud Firestore."""
+    if not FIREBASE_PROJECT_ID or not id_token:
+        return {}
+    url = (
+        f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}"
+        f"/databases/(default)/documents/users/{uid}/conversations"
+    )
+    resp = requests.get(url, headers={"Authorization": f"Bearer {id_token}"}, timeout=10)
+    if not resp.ok:
+        return {}
+    docs = resp.json().get("documents", [])
+    loaded: dict[str, dict[str, Any]] = {}
+    for doc in docs:
+        conv_id = doc.get("name", "").split("/")[-1]
+        fields = doc.get("fields", {})
+        title = fields.get("title", {}).get("stringValue", "Health Chat")
+        raw_msgs = fields.get("messages_json", {}).get("stringValue", "[]")
+        try:
+            msgs = json.loads(raw_msgs)
+        except Exception:
+            msgs = []
+        if conv_id and msgs:
+            loaded[conv_id] = {"title": title, "messages": msgs}
+    return loaded
+
+
+def firestore_save_reminders(uid: str, id_token: str, reminders: list[dict[str, Any]]) -> None:
+    """Persist the user's Clock-style reminders list to Cloud Firestore."""
+    if not FIREBASE_PROJECT_ID or not id_token:
+        return
+    url = (
+        f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}"
+        f"/databases/(default)/documents/users/{uid}"
+    )
+    body = {
+        "fields": {
+            "reminders_json": {"stringValue": json.dumps(reminders)[:60000]},
+            "updated_at": {"timestampValue": datetime.now(timezone.utc).isoformat()},
+        }
+    }
+    requests.patch(url, headers={"Authorization": f"Bearer {id_token}"}, json=body, timeout=10)
+
+
+def firestore_load_reminders(uid: str, id_token: str) -> list[dict[str, Any]]:
+    """Load the user's saved Clock-style reminders from Cloud Firestore."""
+    if not FIREBASE_PROJECT_ID or not id_token:
+        return []
+    url = (
+        f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}"
+        f"/databases/(default)/documents/users/{uid}"
+    )
+    resp = requests.get(url, headers={"Authorization": f"Bearer {id_token}"}, timeout=10)
+    if not resp.ok:
+        return []
+    raw = resp.json().get("fields", {}).get("reminders_json", {}).get("stringValue", "[]")
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def firestore_save_profile(uid: str, id_token: str, profile: dict[str, Any]) -> None:
+    """Save user's health profile (allergies, vitals, medications) to Cloud Firestore."""
+    if not FIREBASE_PROJECT_ID or not id_token:
+        return
+    url = (
+        f"https://firestore.googleapis.com/v1/projects/{FIREBASE_PROJECT_ID}"
+        f"/databases/(default)/documents/users/{uid}"
+    )
+    body = {
+        "fields": {
+            "profile_json": {"stringValue": json.dumps(profile)},
+            "updated_at": {"timestampValue": datetime.now(timezone.utc).isoformat()},
+        }
+    }
+    requests.patch(url, headers={"Authorization": f"Bearer {id_token}"}, json=body, timeout=10)
