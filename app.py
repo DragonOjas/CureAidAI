@@ -30,6 +30,7 @@ from services import (
     exchange_google_code_for_firebase,
     firebase_email_auth,
     firebase_google_signin,
+    firebase_send_password_reset,
     firebase_send_phone_otp,
     firebase_verify_phone_otp,
     firestore_load_conversations,
@@ -295,9 +296,23 @@ def _open_auth_dialog() -> None:
             if is_signup
             else "New to CureAI? Create an account"
         )
-        if st.button(toggle_lbl, use_container_width=True, key="btn_toggle_signup"):
-            st.session_state.auth_is_signup = not is_signup
-            st.rerun()
+        if not is_signup:
+            col_tog, col_rst = st.columns([1.4, 1])
+            with col_tog:
+                if st.button(toggle_lbl, use_container_width=True, key="btn_toggle_signup"):
+                    st.session_state.auth_is_signup = not is_signup
+                    st.rerun()
+            with col_rst:
+                if st.button("Forgot Password?", use_container_width=True, key="btn_forgot_pass"):
+                    try:
+                        firebase_send_password_reset(email_in)
+                        st.success("Password reset link sent to your email! Check your inbox/spam.")
+                    except Exception as exc:
+                        st.error(str(exc))
+        else:
+            if st.button(toggle_lbl, use_container_width=True, key="btn_toggle_signup"):
+                st.session_state.auth_is_signup = not is_signup
+                st.rerun()
 
     with t_phone:
         phone_in = st.text_input("Phone Number", placeholder="📱 +919876543210", key="auth_phone")

@@ -615,27 +615,78 @@ def _require_firebase_key() -> str:
     return FIREBASE_API_KEY
 
 
+_FIREBASE_ERROR_MAP = {
+    "INVALID_LOGIN_CREDENTIALS": (
+        "Incorrect email or password. If you haven't signed up with email/password yet, "
+        "click 'New to CureAI? Create an account' below (or use Google Sign-In / Forgot Password)."
+    ),
+    "INVALID_PASSWORD": "Incorrect password. Please try again or use 'Forgot Password?'.",
+    "EMAIL_NOT_FOUND": "No account found with this email. Click 'New to CureAI? Create an account' below.",
+    "INVALID_EMAIL": "Please enter a valid email address.",
+    "MISSING_PASSWORD": "Please enter your password.",
+    "EMAIL_EXISTS": "An account with this email already exists. Please sign in instead.",
+    "USER_DISABLED": "This account has been disabled.",
+    "TOO_MANY_ATTEMPTS_TRY_LATER": "Too many failed attempts. Please wait a few minutes or reset your password.",
+    "OPERATION_NOT_ALLOWED": "Email/Password sign-in is not enabled in Firebase Authentication.",
+}
+
+
+def _format_firebase_error(raw_msg: str) -> str:
+    code = raw_msg.split(":")[0].strip()
+    if code in _FIREBASE_ERROR_MAP:
+        return _FIREBASE_ERROR_MAP[code]
+    if code.startswith("WEAK_PASSWORD"):
+        return "Password must be at least 6 characters long."
+    return f"Firebase Auth Error: {raw_msg}"
+
+
 def firebase_email_auth(email: str, password: str, is_signup: bool = False) -> dict[str, Any]:
     """Sign in or create an account using Firebase Email & Password REST API."""
+    clean_email = email.strip()
+    if not clean_email or "@" not in clean_email:
+        raise ValueError("Please enter a valid email address.")
+    if not password:
+        raise ValueError("Please enter your password.")
+    if is_signup and len(password) < 6:
+        raise ValueError("Password must be at least 6 characters long.")
+
     api_key = _require_firebase_key()
     endpoint = "accounts:signUp" if is_signup else "accounts:signInWithPassword"
     url = f"https://identitytoolkit.googleapis.com/v1/{endpoint}?key={api_key}"
     resp = requests.post(
         url,
-        json={"email": email.strip(), "password": password, "returnSecureToken": True},
+        json={"email": clean_email, "password": password, "returnSecureToken": True},
         timeout=15,
     )
     data = resp.json()
     if not resp.ok:
         msg = data.get("error", {}).get("message", "Authentication failed")
-        raise ValueError(f"Firebase Auth Error: {msg}")
+        raise ValueError(_format_firebase_error(msg))
     return {
         "uid": data["localId"],
-        "email": data.get("email", email),
+        "email": data.get("email", clean_email),
         "id_token": data["idToken"],
         "refresh_token": data.get("refreshToken", ""),
         "provider": "email",
     }
+
+
+def firebase_send_password_reset(email: str) -> None:
+    """Send a password reset email via Firebase Identity Toolkit REST API."""
+    clean_email = email.strip()
+    if not clean_email or "@" not in clean_email:
+        raise ValueError("Please enter your email address above first.")
+    api_key = _require_firebase_key()
+    url = f"https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key={api_key}"
+    resp = requests.post(
+        url,
+        json={"requestType": "PASSWORD_RESET", "email": clean_email},
+        timeout=15,
+    )
+    data = resp.json()
+    if not resp.ok:
+        msg = data.get("error", {}).get("message", "Could not send password reset email")
+        raise ValueError(_format_firebase_error(msg))
 
 
 def firebase_send_phone_otp(phone_number: str) -> str:
