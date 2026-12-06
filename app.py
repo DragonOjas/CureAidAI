@@ -786,6 +786,50 @@ st.markdown(
         background-color: #0F766E;
         border-color: #0F766E;
     }}
+    @media (max-width: 768px) {{
+        .block-container {{
+            padding-left: 0.75rem !important;
+            padding-right: 0.75rem !important;
+            padding-top: 0.25rem !important;
+        }}
+        .hero-left h1 {{
+            font-size: 1.25rem !important;
+            line-height: 1.2 !important;
+        }}
+        .hero-left p {{
+            font-size: 0.8rem !important;
+            margin-bottom: 0.25rem !important;
+        }}
+        .st-key-ask_card {{
+            padding: 0.55rem 0.65rem !important;
+            border-radius: 12px !important;
+        }}
+        .st-key-ask_card [data-testid="stHorizontalBlock"]:first-of-type {{
+            flex-wrap: nowrap !important;
+            gap: 0.4rem !important;
+        }}
+        .st-key-ask_card [data-testid="stHorizontalBlock"]:first-of-type > [data-testid="stColumn"]:first-child {{
+            flex: 1 1 auto !important;
+            width: auto !important;
+            min-width: 0 !important;
+        }}
+        .st-key-ask_card [data-testid="stHorizontalBlock"]:first-of-type > [data-testid="stColumn"]:last-child {{
+            flex: 0 0 54px !important;
+            width: 54px !important;
+            min-width: 54px !important;
+        }}
+        .qa-card {{
+            min-height: 0 !important;
+            padding: 0.45rem 0.65rem !important;
+        }}
+        .stButton > button {{
+            min-height: 38px !important;
+        }}
+        .shield-pill, .welcome-pill {{
+            font-size: 0.72rem !important;
+            padding: 0.22rem 0.65rem !important;
+        }}
+    }}
     </style>
     """,
     unsafe_allow_html=True,
@@ -1150,6 +1194,73 @@ def _render_assistant_payload(payload: dict[str, Any], msg_idx: int = 0) -> None
 
 
 # ---------------------------------------------------------------------------
+# Search Bar Helper (Top-accessible on Landing Page, Bottom in Chat Mode)
+# ---------------------------------------------------------------------------
+def _submit_ask_text() -> None:
+    txt = (st.session_state.get("ask_text_input") or "").strip()
+    if txt:
+        st.session_state.pending_prompt = txt
+        st.session_state.ask_text_input = ""
+
+
+def _render_search_card() -> None:
+    with st.container(key="ask_card", border=True):
+        st.markdown(
+            f"<div style='font-weight:700;font-size:0.98rem;color:{text_main};'>{t['ask_anything_title']}</div>"
+            f"<div style='font-size:0.78rem;color:{text_muted};margin-bottom:0.45rem;'>{t['ask_anything_sub']}</div>",
+            unsafe_allow_html=True,
+        )
+
+        in_col, send_col = st.columns([6.5, 0.85], gap="small", vertical_alignment="center")
+        with in_col:
+            st.text_input(
+                "Ask",
+                placeholder=t["chat_placeholder"],
+                label_visibility="collapsed",
+                key="ask_text_input",
+                on_change=_submit_ask_text,
+            )
+        with send_col:
+            st.button("➤", type="primary", key="ask_send_btn", use_container_width=True, on_click=_submit_ask_text)
+
+        act1, act2, act3, _ = st.columns([2.15, 1.45, 1.9, 0.9], gap="small")
+        with act1:
+            with st.popover(t["pill_upload"], use_container_width=True):
+                lab_up = st.file_uploader(
+                    t["dock_upload_lbl"],
+                    type=["png", "jpg", "jpeg", "pdf"],
+                    key="ask_lab_uploader",
+                )
+                if lab_up and st.button(t["dock_upload_btn"], type="primary", use_container_width=True, key="ask_lab_go"):
+                    st.session_state["pending_file"] = lab_up
+                    st.rerun()
+        with act2:
+            with st.popover(t["pill_voice"], use_container_width=True):
+                aud_up = st.audio_input(t["dock_voice_lbl"], key="ask_audio_recorder")
+                if aud_up and st.button(t["dock_voice_btn"], type="primary", use_container_width=True, key="ask_audio_go"):
+                    st.session_state["pending_audio"] = aud_up
+                    st.rerun()
+        with act3:
+            with st.popover(t["pill_sugg"], use_container_width=True):
+                if st.button(t["sugg_fever"], use_container_width=True):
+                    st.session_state.pending_prompt = QUICK_PROMPT_CARDS_BY_LANG.get(lang, QUICK_PROMPT_CARDS_BY_LANG["English"])[0]["prompt"]
+                    st.rerun()
+                if st.button(t["sugg_chest"], use_container_width=True):
+                    st.session_state.pending_prompt = (
+                        "Sudden crushing chest pain radiating to left arm and shortness of breath."
+                        if lang == "English"
+                        else "अचानक सीने में तेज दर्द जो बाएं हाथ तक जा रहा है और सांस लेने में कठिनाई।"
+                    )
+                    st.rerun()
+                if st.button(t["sugg_allergy"], use_container_width=True):
+                    st.session_state.pending_prompt = QUICK_PROMPT_CARDS_BY_LANG.get(lang, QUICK_PROMPT_CARDS_BY_LANG["English"])[2]["prompt"]
+                    st.rerun()
+                if st.button(t["sugg_sched"], use_container_width=True):
+                    st.session_state.pending_prompt = t["sched_default"]
+                    st.rerun()
+
+
+# ---------------------------------------------------------------------------
 # Landing Dashboard View (Hidden as soon as user enters Chat Mode)
 # ---------------------------------------------------------------------------
 if not in_chat_mode:
@@ -1178,6 +1289,20 @@ if not in_chat_mode:
             if hero_lab and st.button(t["dock_upload_btn"], type="primary", use_container_width=True, key="hero_lab_go"):
                 st.session_state["pending_file"] = hero_lab
                 st.rerun()
+
+    bot_left, bot_right = st.columns([2.45, 1.0], gap="medium", vertical_alignment="top")
+    with bot_left:
+        _render_search_card()
+    with bot_right:
+        st.markdown(
+            f"""
+            <div class="tip-card">
+                <h4>{t['health_tip_title']}</h4>
+                <p>{t['health_tip_body']}</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     st.markdown(f"<div class='section-hdr'>{t['quick_access']}</div>", unsafe_allow_html=True)
 
@@ -1319,75 +1444,6 @@ if in_chat_mode:
                 st.session_state.pending_job = None
 
 
-# ---------------------------------------------------------------------------
-# Search Bar Helper & Layout (Full-Width in Chat Mode, 2-Col on Landing Page)
-# ---------------------------------------------------------------------------
-def _submit_ask_text() -> None:
-    txt = (st.session_state.get("ask_text_input") or "").strip()
-    if txt:
-        st.session_state.pending_prompt = txt
-        st.session_state.ask_text_input = ""
-
-
-def _render_search_card() -> None:
-    with st.container(key="ask_card", border=True):
-        st.markdown(
-            f"<div style='font-weight:700;font-size:0.98rem;color:{text_main};'>{t['ask_anything_title']}</div>"
-            f"<div style='font-size:0.78rem;color:{text_muted};margin-bottom:0.45rem;'>{t['ask_anything_sub']}</div>",
-            unsafe_allow_html=True,
-        )
-
-        in_col, send_col = st.columns([6.5, 0.85], gap="small", vertical_alignment="center")
-        with in_col:
-            st.text_input(
-                "Ask",
-                placeholder=t["chat_placeholder"],
-                label_visibility="collapsed",
-                key="ask_text_input",
-                on_change=_submit_ask_text,
-            )
-        with send_col:
-            st.button("➤", type="primary", key="ask_send_btn", use_container_width=True, on_click=_submit_ask_text)
-
-        act1, act2, act3, _ = st.columns([2.15, 1.45, 1.9, 0.9], gap="small")
-        with act1:
-            with st.popover(t["pill_upload"], use_container_width=True):
-                lab_up = st.file_uploader(
-                    t["dock_upload_lbl"],
-                    type=["png", "jpg", "jpeg", "pdf"],
-                    key="ask_lab_uploader",
-                )
-                if lab_up and st.button(t["dock_upload_btn"], type="primary", use_container_width=True, key="ask_lab_go"):
-                    st.session_state["pending_file"] = lab_up
-                    st.rerun()
-        with act2:
-            with st.popover(t["pill_voice"], use_container_width=True):
-                aud_up = st.audio_input(t["dock_voice_lbl"], key="ask_audio_recorder")
-                if aud_up and st.button(t["dock_voice_btn"], type="primary", use_container_width=True, key="ask_audio_go"):
-                    st.session_state["pending_audio"] = aud_up
-                    st.rerun()
-        with act3:
-            with st.popover(t["pill_sugg"], use_container_width=True):
-                if st.button(t["sugg_fever"], use_container_width=True):
-                    st.session_state.pending_prompt = QUICK_PROMPT_CARDS_BY_LANG.get(lang, QUICK_PROMPT_CARDS_BY_LANG["English"])[0]["prompt"]
-                    st.rerun()
-                if st.button(t["sugg_chest"], use_container_width=True):
-                    st.session_state.pending_prompt = (
-                        "Sudden crushing chest pain radiating to left arm and shortness of breath."
-                        if lang == "English"
-                        else "अचानक सीने में तेज दर्द जो बाएं हाथ तक जा रहा है और सांस लेने में कठिनाई।"
-                    )
-                    st.rerun()
-                if st.button(t["sugg_allergy"], use_container_width=True):
-                    st.session_state.pending_prompt = QUICK_PROMPT_CARDS_BY_LANG.get(lang, QUICK_PROMPT_CARDS_BY_LANG["English"])[2]["prompt"]
-                    st.rerun()
-                if st.button(t["sugg_sched"], use_container_width=True):
-                    st.session_state.pending_prompt = t["sched_default"]
-                    st.rerun()
-
-    st.markdown(f"<div class='global-footer-disc'>{t['bottom_disc']}</div>", unsafe_allow_html=True)
-
-
 if in_chat_mode:
     _render_search_card()
     # Keep the search input focused/selected right below the answer
@@ -1400,20 +1456,8 @@ if in_chat_mode:
         """,
         height=0,
     )
-else:
-    bot_left, bot_right = st.columns([2.45, 1.0], gap="medium", vertical_alignment="top")
-    with bot_left:
-        _render_search_card()
-    with bot_right:
-        st.markdown(
-            f"""
-            <div class="tip-card">
-                <h4>{t['health_tip_title']}</h4>
-                <p>{t['health_tip_body']}</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+
+st.markdown(f"<div class='global-footer-disc'>{t['bottom_disc']}</div>", unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
