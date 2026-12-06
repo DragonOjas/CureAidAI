@@ -44,12 +44,16 @@ class RedFlagResult(BaseModel):
 
 
 class TriageResponse(BaseModel):
-    """Structured clinical triage guidance from Gemini 1.5 Pro."""
+    """Structured clinical triage guidance from Gemini."""
 
     urgency_level: Literal["EMERGENCY", "URGENT", "ROUTINE", "SELF_CARE"]
     clinical_summary: str
-    recommended_actions: list[str] = Field(..., min_length=1)
-    warning_signs: list[str] = Field(default_factory=list)
+    what_to_do: list[str] = Field(default_factory=list)
+    what_to_avoid: list[str] = Field(default_factory=list)
+    medicines_to_take: list[str] = Field(default_factory=list)
+    when_to_take_medicine: str = ""
+    precautions: list[str] = Field(default_factory=list)
+    when_to_see_doctor: list[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -428,8 +432,14 @@ UI_TEXT: dict[str, dict[str, str]] = {
         "nav_voice": "🎙️ Voice-to-SOAP Scribe",
         "nav_drug": "💊 Drug Safety Checker",
         "nav_sched": "📅 Care Scheduler (.ics)",
-        "triage_actions": "Recommended Actions:",
-        "triage_summary": "Clinical Summary:",
+        "triage_actions": "✅ What To Do:",
+        "triage_avoid": "🚫 What To Avoid:",
+        "triage_meds": "💊 Medicines You Can Take:",
+        "triage_when_med": "⏰ When To Take Medicine:",
+        "triage_precautions": "⚠️ Precautions:",
+        "triage_doctor": "🏥 When To Go To The Doctor:",
+        "triage_summary": "Quick Summary:",
+        "lab_flow_title": "📊 Lab Report Analysis Flowchart",
         "voice_ok": "Structured Clinical SOAP Note Generated",
         "risk_lbl": "Overall Interaction Risk",
         "sched_default": "Schedule daily Metformin 500mg morning & night for 7 days, plus a Cardiologist follow-up next week.",
@@ -490,8 +500,14 @@ UI_TEXT: dict[str, dict[str, str]] = {
         "nav_voice": "🎙️ वॉयस-टू-SOAP स्क्राइब",
         "nav_drug": "💊 दवा सुरक्षा जांच",
         "nav_sched": "📅 केयर शेड्यूलर (.ics)",
-        "triage_actions": "अनुशंसित कदम:",
-        "triage_summary": "सारांश:",
+        "triage_actions": "✅ क्या करें:",
+        "triage_avoid": "🚫 क्या न करें (बचें):",
+        "triage_meds": "💊 कौन सी दवा ले सकते हैं:",
+        "triage_when_med": "⏰ दवा कब लेनी है:",
+        "triage_precautions": "⚠️ सावधानियाँ:",
+        "triage_doctor": "🏥 डॉक्टर के पास कब जाएं:",
+        "triage_summary": "सरल सारांश:",
+        "lab_flow_title": "📊 लैब रिपोर्ट विश्लेषण फ्लोचार्ट",
         "voice_ok": "क्लिनिकल SOAP नोट तैयार",
         "risk_lbl": "दवा सुरक्षा जोखिम",
         "sched_default": "अगले 7 दिनों के लिए रोज़ सुबह और रात Metformin 500mg और अगले सप्ताह डॉक्टर फॉलो-अप शेड्यूल करें।",
@@ -552,8 +568,14 @@ UI_TEXT: dict[str, dict[str, str]] = {
         "nav_voice": "🎙️ ভয়েস-টু-SOAP স্ক্রাইব",
         "nav_drug": "💊 ওষুধ নিরাপত্তা পরীক্ষা",
         "nav_sched": "📅 কেয়ার শিডিউলার (.ics)",
-        "triage_actions": "করণীয় পদক্ষেপ:",
-        "triage_summary": "সারসংক্ষেপ:",
+        "triage_actions": "✅ কী করবেন:",
+        "triage_avoid": "🚫 কী এড়িয়ে চলবেন:",
+        "triage_meds": "💊 কোন ওষুধ নিতে পারেন:",
+        "triage_when_med": "⏰ কখন ওষুধ খাবেন:",
+        "triage_precautions": "⚠️ সতর্কতা:",
+        "triage_doctor": "🏥 কখন ডাক্তারের কাছে যাবেন:",
+        "triage_summary": "সহজ সারসংক্ষেপ:",
+        "lab_flow_title": "📊 ল্যাব রিপোর্ট বিশ্লেষণ ফ্লোচার্ট",
         "voice_ok": "ক্লিনিকাল SOAP নোট তৈরি হয়েছে",
         "risk_lbl": "ওষুধের ঝুঁকির মাত্রা",
         "sched_default": "আগামী ৭ দিনের জন্য প্রতিদিন সকাল ও রাতে Metformin 500mg এবং পরের সপ্তাহে ডাক্তারের ফলো-আপ শিডিউল করুন।",
@@ -614,8 +636,14 @@ UI_TEXT: dict[str, dict[str, str]] = {
         "nav_voice": "🎙️ குரல்-SOAP குறிப்பு",
         "nav_drug": "💊 மருந்து பாதுகாப்பு சோதனை",
         "nav_sched": "📅 பராமரிப்பு அட்டவணை (.ics)",
-        "triage_actions": "பரிந்துரைக்கப்படும் நடவடிக்கைகள்:",
-        "triage_summary": "சுருக்கம்:",
+        "triage_actions": "✅ என்ன செய்ய வேண்டும்:",
+        "triage_avoid": "🚫 எதைத் தவிர்க்க வேண்டும்:",
+        "triage_meds": "💊 என்ன மருந்து எடுக்கலாம்:",
+        "triage_when_med": "⏰ மருந்து எப்போது எடுக்க வேண்டும்:",
+        "triage_precautions": "⚠️ முன்னெச்சரிக்கைகள்:",
+        "triage_doctor": "🏥 மருத்துவரிடம் எப்போது செல்ல வேண்டும்:",
+        "triage_summary": "எளிய சுருக்கம்:",
+        "lab_flow_title": "📊 ஆய்வக அறிக்கை பகுப்பாய்வு வரைபடம்",
         "voice_ok": "SOAP குறிப்பு உருவாக்கப்பட்டது",
         "risk_lbl": "மருந்து எதிர்வினை அபாயம்",
         "sched_default": "அடுத்த 7 நாட்களுக்கு காலை மற்றும் இரவு Metformin 500mg மற்றும் அடுத்த வாரம் மருத்துவர் சந்திப்பைத் திட்டமிடுங்கள்.",
@@ -676,8 +704,14 @@ UI_TEXT: dict[str, dict[str, str]] = {
         "nav_voice": "🎙️ వాయిస్-టు-SOAP స్క్రైబ్",
         "nav_drug": "💊 మందుల భద్రత తనిఖీ",
         "nav_sched": "📅 కేర్ షెడ్యూలర్ (.ics)",
-        "triage_actions": "తీసుకోవాల్సిన చర్యలు:",
-        "triage_summary": "సారాంశం:",
+        "triage_actions": "✅ ఏమి చేయాలి:",
+        "triage_avoid": "🚫 వేటిని నివారించాలి:",
+        "triage_meds": "💊 ఏ మందులు తీసుకోవచ్చు:",
+        "triage_when_med": "⏰ మందు ఎప్పుడు వేసుకోవాలి:",
+        "triage_precautions": "⚠️ జాగ్రత్తలు:",
+        "triage_doctor": "🏥 డాక్టర్ దగ్గరకు ఎప్పుడు వెళ్ళాలి:",
+        "triage_summary": "సులభమైన సారాంశం:",
+        "lab_flow_title": "📊 ల్యాబ్ రిపోర్ట్ విశ్లేషణ ఫ్లోచార్ట్",
         "voice_ok": "క్లినికల్ SOAP నోట్ సిద్ధమైంది",
         "risk_lbl": "మందుల ప్రమాద స్థాయి",
         "sched_default": "వచ్చే 7 రోజులు ఉదయం & రాత్రి Metformin 500mg మరియు వచ్చే వారం డాక్టర్ అపాయింట్‌మెంట్ షెడ్యూల్ చేయండి.",

@@ -16,6 +16,7 @@ import requests
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.tools import tool
+from langchain_google_genai import ChatGoogleGenerativeAI
 from pypdf import PdfReader
 
 try:
@@ -38,6 +39,7 @@ from config import (
     get_flash_llm,
     get_pro_llm,
     get_red_flag_classifier,
+    require_google_api_key,
     run_ethical_guardrail,
 )
 from utils import (
@@ -58,8 +60,20 @@ _SIMPLE_STYLE_RULE = (
     "Use very simple, everyday words (6th-grade reading level). Avoid heavy medical jargon; "
     "if you must mention a medical term, explain it simply in parentheses. "
     "Keep sentences short and warm. Use short bullet points so it is effortless to read. "
-    "If responding in Hindi, use natural, everyday spoken Hindi (not overly formal Sanskritized words)."
+    "If responding in an Indian language, use natural, everyday spoken phrasing."
 )
+
+_LANGUAGE_SCRIPT_MAP: dict[str, str] = {
+    "English": "English",
+    "Hindi": "Hindi (written in Devanagari script, simple everyday spoken Hindi)",
+    "Bengali": "Bengali (written in Bengali script, simple everyday spoken Bengali)",
+    "Tamil": "Tamil (written in Tamil script, simple everyday spoken Tamil)",
+    "Telugu": "Telugu (written in Telugu script, simple everyday spoken Telugu)",
+}
+
+
+def _lang_spec(language: str) -> str:
+    return _LANGUAGE_SCRIPT_MAP.get(language, language)
 
 
 def _extract_text(content: Any) -> str:
@@ -197,32 +211,39 @@ def run_hybrid_triage(
             f"Vitals: {patient_profile.get('vitals', {})}."
         )
 
-    llm = get_pro_llm(temperature=0.1).with_structured_output(TriageResponse)
+    lang_instruction = _lang_spec(language)
+    llm = ChatGoogleGenerativeAI(
+        model=PRO_MODEL_NAME,
+        google_api_key=require_google_api_key(),
+        temperature=0.1,
+        max_tokens=1600,
+    ).with_structured_output(TriageResponse)
     prompt = ChatPromptTemplate.from_messages(
         [
             (
                 "system",
                 "You are CureAI, a kind and practical Indian household health helper. "
                 f"{ZERO_BIAS_PROTOCOL} {_SIMPLE_STYLE_RULE} "
+                "STRICT LANGUAGE RULE: Write EVERY field (clinical_summary, what_to_do, what_to_avoid, "
+                "medicines_to_take, when_to_take_medicine, precautions, when_to_see_doctor) 100% in {language} "
+                "(keep ONLY urgency_level enum in English).\n"
                 "STRICT CLINICAL RULES:\n"
                 "1. MINOR EVERYDAY ISSUES (e.g., mild fever, headache, mild stomach acidity/gas, body ache, mild cold): "
-                "Suggest common Indian household OTC/first-aid options (e.g., Paracetamol/Crocin/Dolo for fever or headache, "
-                "ORS/Electral for hydration, Digene/Gelusil for acidity, warm water/rest) ONLY after checking the patient's "
-                "documented allergies & chronic conditions, and advise seeing a doctor if it lasts >2 days.\n"
+                "Fill ALL 6 parts clearly: what_to_do, what_to_avoid, medicines_to_take (common Indian household OTC like "
+                "Paracetamol/Crocin/Dolo, ORS/Electral, Digene/Gelusil after checking patient allergies), "
+                "when_to_take_medicine (exact timing e.g. after food, gap between doses), precautions, and when_to_see_doctor.\n"
                 "2. SERIOUS OR EMERGENCY CASES (e.g., snake bite, broken leg/fracture, heavy bleeding, chest pain, breathing trouble): "
-                "DO NOT recommend home medicines. Set urgency_level='EMERGENCY' (or 'URGENT'), give clear immediate first-aid "
-                "steps (e.g., snake bite: keep calm & still, immobilize limb, do NOT cut/suck/tie tight tourniquet, rush for anti-venom; "
-                "bleeding: firm direct pressure with clean cloth; broken leg: do not straighten, immobilize & rush to ER), and tell them "
-                "to go to the hospital/doctor or call 112 / 108 immediately.\n"
-                "Respond in {language} (keep urgency_level enum in English). "
+                "Set urgency_level='EMERGENCY' (or 'URGENT'). In medicines_to_take, clearly state 'Do NOT take any home medicines' "
+                "(translated into {language}). Give immediate emergency first-aid steps in what_to_do and what_to_avoid, and urge "
+                "going to the hospital or calling 112 / 108 immediately in when_to_see_doctor.\n"
                 "Local HF Red-Flag Signal: is_emergency={is_emergency}, score={score}.",
             ),
-            ("human", "{patient_ctx}\n\nReported Symptoms:\n{symptoms}"),
+            ("human", "{patient_ctx}\n\nReported Symptoms:\n{symptoms}\n\nRespond strictly in {language}."),
         ]
     )
     triage_res: TriageResponse = (prompt | llm).invoke(
         {
-            "language": language,
+            "language": lang_instruction,
             "is_emergency": red_flag.is_emergency,
             "score": red_flag.emergency_score,
             "patient_ctx": patient_ctx,
@@ -244,16 +265,22 @@ def parse_lab_report(
 ) -> tuple[LabReportExtraction, TelemetryMeta]:
     """Extract structured biomarkers from a blood test image or PDF."""
     t0 = time.perf_counter()
-    # Use a higher max_tokens budget so multi-page reports never truncate JSON mid-output
-    llm = get_flash_llm(temperature=0.0).bind(max_tokens=4096).with_structured_output(LabReportExtraction)
+    lang_instruction = _lang_spec(language)
+    # Dedicated high-token instance so multi-page PDFs never truncate JSON mid-output
+    llm = ChatGoogleGenerativeAI(
+        model=FLASH_MODEL_NAME,
+        google_api_key=require_google_api_key(),
+        temperature=0.0,
+        max_tokens=4096,
+    ).with_structured_output(LabReportExtraction)
     sys_msg = SystemMessage(
         content=(
             "You are a friendly lab report helper for patients. "
             f"{ZERO_BIAS_PROTOCOL} {_SIMPLE_STYLE_RULE} "
-            "Extract up to the 20 most important biomarkers (prioritize any HIGH/LOW/CRITICAL results first, "
-            "plus key staples like HbA1c, Glucose, Hemoglobin, Lipid, Thyroid, Kidney/Liver). "
+            "Extract up to the 18 most important biomarkers (prioritize any HIGH/LOW/CRITICAL results first, "
+            "plus key staples like HbA1c, Glucose, Hemoglobin, Iron, Lipid, Thyroid, Kidney/Liver). "
             "Keep each clinical_note to 1 short sentence. Never invent values not present in the document. "
-            f"Write overall_summary and clinical_note in very simple, reassuring {language}."
+            f"STRICT LANGUAGE RULE: Write overall_summary and every clinical_note 100% in {lang_instruction}."
         )
     )
 
@@ -390,6 +417,7 @@ def check_drug_interactions(
             "allergies": ", ".join(allergies) if allergies else "None reported",
             "active_meds": active_str,
             "conditions": ", ".join(conditions) if conditions else "None reported",
+            "language": _lang_spec(language),
         }
     )
     telemetry = build_telemetry(f"LangChain Safety Chain + {PRO_MODEL_NAME}", t0, guard)
@@ -425,31 +453,39 @@ def ask_health_copilot(
             f"Meds: {[m.get('name') for m in patient_profile.get('active_medications', [])]}"
         )
 
-    llm = get_flash_llm(temperature=0.25)
+    lang_instruction = _lang_spec(language)
+    llm = ChatGoogleGenerativeAI(
+        model=FLASH_MODEL_NAME,
+        google_api_key=require_google_api_key(),
+        temperature=0.25,
+        max_tokens=1200,
+    )
     prompt = ChatPromptTemplate.from_messages(
         [
             (
                 "system",
-                "You are CureAI, a warm, friendly AI Health Assistant. "
+                "You are CureAI, a warm, friendly Indian household AI Health Assistant. "
                 f"{ZERO_BIAS_PROTOCOL} {_SIMPLE_STYLE_RULE} "
-                "FORMAT YOUR ANSWER LIKE THIS:\n"
-                "1. Start with a 1-sentence **Quick Answer** in bold.\n"
-                "2. For minor issues (mild fever, headache, stomach acidity), mention safe common Indian household OTC/home care "
-                "(e.g., Paracetamol, ORS, Digene) while respecting the patient's allergies. For serious injuries (broken leg, "
-                "heavy bleeding, snake bite, chest pain), NEVER suggest home medicines—give immediate first-aid steps and urge "
-                "going to a doctor/hospital (112 / 108) immediately.\n"
-                "3. Give **3 to 4 short, easy bullet points** (max 1-2 lines each).\n"
-                "4. End with 1 short **Next Step** line.\n"
-                "Always respond in simple {language}.\n"
+                "STRICT LANGUAGE RULE: Even if earlier chat history was in another language, you MUST write "
+                "your ENTIRE response in {language}.\n"
+                "FORMAT YOUR ANSWER CLEARLY WITH THESE SIMPLE HEADINGS (translated into {language}):\n"
+                "- **Quick Answer** (1 simple sentence)\n"
+                "- **What To Do** (2-3 simple bullets)\n"
+                "- **What To Avoid** (2 simple bullets)\n"
+                "- **Medicines & When To Take** (safe common Indian household OTC for minor issues like Crocin/Dolo, ORS, "
+                "Digene + exact timing e.g. after food, respecting patient allergies; for serious cases, state clearly NOT to "
+                "take home medicines)\n"
+                "- **Precautions** (1-2 simple bullets)\n"
+                "- **When To Go To The Doctor** (clear warning signs)\n"
                 f"Active Patient Context: {profile_ctx}",
             ),
             MessagesPlaceholder(variable_name="chat_history"),
-            ("human", "{input}"),
+            ("human", "{input}\n\n[Respond strictly in {language} using simple everyday words.]"),
         ]
     )
     history = memory.load_memory_variables({}).get("chat_history", [])
     response = (prompt | llm).invoke(
-        {"language": language, "chat_history": history, "input": guard.sanitized_text}
+        {"language": lang_instruction, "chat_history": history, "input": guard.sanitized_text}
     )
     reply_text = _extract_text(response.content)
     memory.save_context({"input": guard.sanitized_text}, {"output": reply_text})
@@ -524,7 +560,7 @@ def run_care_scheduler_agent(
     )
     agent = create_tool_calling_agent(llm, tools, prompt)
     executor = AgentExecutor(agent=agent, tools=tools, verbose=False, max_iterations=10)
-    out = executor.invoke({"meds_ctx": meds_ctx, "request": guard.sanitized_text})
+    out = executor.invoke({"meds_ctx": meds_ctx, "request": f"{guard.sanitized_text}\n[Respond in {_lang_spec(language)}]"})
 
     ics_text = build_ics_string(captured, patient_name=patient_name) if captured else ""
     result = CareScheduleResult(

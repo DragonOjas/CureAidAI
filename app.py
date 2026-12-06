@@ -914,15 +914,87 @@ def _render_assistant_payload(payload: dict[str, Any]) -> None:
         elif tr["urgency_level"] == "URGENT":
             st.warning(f"⚠️ **URGENT**")
         st.markdown(f"**{t['triage_summary']}** {tr['clinical_summary']}")
-        st.markdown(f"**{t['triage_actions']}**")
-        for act in tr["recommended_actions"]:
-            st.markdown(f"- {act}")
+
+        def _render_list_sec(heading: str, items: list[str]) -> None:
+            if items:
+                st.markdown(f"**{heading}**")
+                for it in items:
+                    st.markdown(f"- {it}")
+
+        _render_list_sec(t["triage_actions"], tr.get("what_to_do", []))
+        _render_list_sec(t["triage_avoid"], tr.get("what_to_avoid", []))
+        _render_list_sec(t["triage_meds"], tr.get("medicines_to_take", []))
+        if tr.get("when_to_take_medicine"):
+            st.markdown(f"**{t['triage_when_med']}** {tr['when_to_take_medicine']}")
+        _render_list_sec(t["triage_precautions"], tr.get("precautions", []))
+        _render_list_sec(t["triage_doctor"], tr.get("when_to_see_doctor", []))
 
     elif kind == "lab":
         ext = payload["extraction"]
         st.info(f"**{ext['lab_name']}** ({ext['report_date']}) — {ext['overall_summary']}")
-        if ext.get("biomarkers"):
-            df = pd.DataFrame(ext["biomarkers"])
+        bms = ext.get("biomarkers", [])
+        if bms:
+            total_n = len(bms)
+            norm_n = sum(1 for b in bms if b.get("status") == "NORMAL")
+            low_n = sum(1 for b in bms if b.get("status") == "LOW")
+            high_n = sum(1 for b in bms if b.get("status") == "HIGH")
+            crit_n = sum(1 for b in bms if b.get("status") == "CRITICAL")
+            next_step = (
+                "Consult Doctor Promptly"
+                if (crit_n + high_n + low_n) > 0
+                else "All Extracted Values Normal"
+            )
+            st.markdown(f"**{t['lab_flow_title']}**")
+            st.markdown(
+                f"""
+                <div style="overflow-x:auto;padding:8px 0;">
+                <svg width="680" height="175" viewBox="0 0 680 175" xmlns="http://www.w3.org/2000/svg" style="font-family:Inter,sans-serif;">
+                  <defs>
+                    <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                      <path d="M0,0 L0,6 L6,3 z" fill="#64748B"/>
+                    </marker>
+                  </defs>
+                  <!-- Step 1: Uploaded Report -->
+                  <rect x="10" y="60" width="125" height="52" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
+                  <text x="72" y="83" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A8A">Lab Report</text>
+                  <text x="72" y="100" text-anchor="middle" font-size="11" fill="#1D4ED8">{total_n} Key Tests</text>
+                  <line x1="135" y1="86" x2="175" y2="86" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+                  <!-- Step 2: Branches -->
+                  <line x1="175" y1="24" x2="175" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
+                  <line x1="175" y1="24" x2="215" y2="24" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+                  <line x1="175" y1="65" x2="215" y2="65" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+                  <line x1="175" y1="107" x2="215" y2="107" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+                  <line x1="175" y1="148" x2="215" y2="148" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+                  <!-- Normal -->
+                  <rect x="220" y="7" width="175" height="34" rx="8" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
+                  <text x="307" y="28" text-anchor="middle" font-size="12" font-weight="700" fill="#166534">NORMAL: {norm_n}</text>
+                  <!-- Low -->
+                  <rect x="220" y="48" width="175" height="34" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+                  <text x="307" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">LOW: {low_n}</text>
+                  <!-- High -->
+                  <rect x="220" y="90" width="175" height="34" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+                  <text x="307" y="111" text-anchor="middle" font-size="12" font-weight="700" fill="#92400E">HIGH: {high_n}</text>
+                  <!-- Critical -->
+                  <rect x="220" y="131" width="175" height="34" rx="8" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
+                  <text x="307" y="152" text-anchor="middle" font-size="12" font-weight="700" fill="#991B1B">CRITICAL: {crit_n}</text>
+                  <!-- Merge to Next Step -->
+                  <line x1="395" y1="24" x2="435" y2="24" stroke="#94A3B8" stroke-width="1.5"/>
+                  <line x1="395" y1="65" x2="435" y2="65" stroke="#94A3B8" stroke-width="1.5"/>
+                  <line x1="395" y1="107" x2="435" y2="107" stroke="#94A3B8" stroke-width="1.5"/>
+                  <line x1="395" y1="148" x2="435" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
+                  <line x1="435" y1="24" x2="435" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
+                  <line x1="435" y1="86" x2="475" y2="86" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+                  <!-- Step 3: Action -->
+                  <rect x="480" y="56" width="188" height="60" rx="10" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.6"/>
+                  <text x="574" y="81" text-anchor="middle" font-size="12" font-weight="700" fill="#0F766E">Recommended Action</text>
+                  <text x="574" y="100" text-anchor="middle" font-size="11" font-weight="600" fill="#134E4A">{next_step}</text>
+                </svg>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            df = pd.DataFrame(bms)
 
             def _status_style(val: str) -> str:
                 styles = {
