@@ -68,14 +68,17 @@ def get_pro_llm(temperature: float = 0.1) -> ChatGoogleGenerativeAI:
     )
 
 
-@st.cache_resource(show_spinner="Loading local HF Red-Flag Classifier (facebook/bart-large-mnli)...")
+HF_TRIAGE_MODEL: str = os.getenv("HF_TRIAGE_MODEL", "typeform/distilbert-base-uncased-mnli")
+
+
+@st.cache_resource(show_spinner="Loading local HF Red-Flag Classifier...")
 def get_red_flag_classifier() -> Any:
     """Cached CPU-optimized Hugging Face zero-shot classifier for edge red-flag triage."""
     from transformers import pipeline
 
     return pipeline(
         task="zero-shot-classification",
-        model="facebook/bart-large-mnli",
+        model=HF_TRIAGE_MODEL,
         device=-1,
     )
 
