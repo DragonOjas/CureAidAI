@@ -35,10 +35,8 @@ from services import (
     firebase_send_phone_otp,
     firebase_verify_phone_otp,
     firestore_load_conversations,
-    firestore_load_reminders,
     firestore_save_conversation,
     firestore_save_profile,
-    firestore_save_reminders,
     generate_conversation_title,
     get_google_oauth_url,
     parse_lab_report,
@@ -82,7 +80,6 @@ def _init_state() -> None:
         "auth_is_signup": False,
         "phone_session_info": "",
         "show_settings": False,
-        "clock_reminders": [],
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -108,20 +105,8 @@ def _on_user_signed_in(user: dict[str, Any]) -> None:
     st.session_state.auth_user = user
     try:
         st.session_state.saved_conversations = firestore_load_conversations(user["uid"], user["id_token"])
-        saved_rem = firestore_load_reminders(user["uid"], user["id_token"])
-        if saved_rem:
-            st.session_state.clock_reminders = saved_rem
     except Exception:
         st.session_state.saved_conversations = {}
-
-
-def _sync_reminders_to_cloud() -> None:
-    user = st.session_state.get("auth_user")
-    if user:
-        try:
-            firestore_save_reminders(user["uid"], user["id_token"], st.session_state.clock_reminders)
-        except Exception:
-            pass
 
 
 def _summarize_payload_for_memory(payload: dict[str, Any]) -> str:
@@ -314,7 +299,7 @@ document.getElementById("retry").addEventListener("click", runSignIn);
 
 @st.dialog("🛡️ Sign in to CureAI")
 def _open_auth_dialog() -> None:
-    st.caption("Sync your medical chat history and medication reminders securely across devices.")
+    st.caption("Sync your medical chat history securely across devices.")
 
     base_url = _get_app_base_url()
     if GOOGLE_OAUTH_CLIENT_ID:
@@ -393,76 +378,6 @@ def _open_auth_dialog() -> None:
                 st.rerun()
             except Exception as exc:
                 st.error(str(exc))
-
-
-@st.dialog("⏰ CureAI Clock Reminders")
-def _open_reminders_dialog() -> None:
-    st.caption("Set daily, weekday, or specific-date reminders. CureAI will chime and alert you at the exact time.")
-    rem_title = st.text_input("Reminder Name", placeholder="e.g. Take Metformin 500mg", key="rem_title_in")
-    rem_task = st.text_input("What to do", placeholder="e.g. After breakfast with a full glass of water", key="rem_task_in")
-
-    c_time, c_mode = st.columns([1, 1.3])
-    with c_time:
-        rem_time = st.time_input("Time", value=dt_time(8, 0), step=60, key="rem_time_in")
-    with c_mode:
-        rem_mode = st.selectbox("Repeat", ["Every day", "Select days", "Specific date"], key="rem_mode_in")
-
-    days_selected: list[str] = []
-    specific_date_str = ""
-    if rem_mode == "Select days":
-        days_selected = st.multiselect(
-            "Select Days",
-            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-            default=["Mon", "Wed", "Fri"],
-            key="rem_days_in",
-        )
-    elif rem_mode == "Specific date":
-        rem_date = st.date_input("Select Date", value=datetime.now().date(), key="rem_date_in")
-        specific_date_str = rem_date.isoformat()
-
-    if st.button("⏰ Set Reminder", type="primary", use_container_width=True, key="btn_set_rem"):
-        if not rem_title.strip():
-            st.warning("Please enter a reminder name.")
-        elif rem_mode == "Select days" and not days_selected:
-            st.warning("Please select at least one day.")
-        else:
-            new_rem = {
-                "id": str(uuid.uuid4())[:8],
-                "title": rem_title.strip(),
-                "task": rem_task.strip() or "Scheduled health task",
-                "time_str": rem_time.strftime("%H:%M"),
-                "mode": rem_mode,
-                "days": days_selected,
-                "date": specific_date_str,
-                "enabled": True,
-            }
-            st.session_state.clock_reminders.append(new_rem)
-            _sync_reminders_to_cloud()
-            st.toast(f"Alarm set for {new_rem['time_str']} — {new_rem['title']}", icon="⏰")
-            st.rerun()
-
-    if st.session_state.clock_reminders:
-        st.divider()
-        st.markdown("**Active Reminders**")
-        for idx, rem in enumerate(st.session_state.clock_reminders):
-            sched_desc = (
-                "Every day"
-                if rem["mode"] == "Every day"
-                else (", ".join(rem["days"]) if rem["mode"] == "Select days" else rem["date"])
-            )
-            col_info, col_tog, col_del = st.columns([3.2, 0.9, 0.7], vertical_alignment="center")
-            with col_info:
-                st.markdown(f"**{rem['time_str']}** • {rem['title']}  \n_{sched_desc} — {rem['task']}_")
-            with col_tog:
-                new_en = st.toggle("On", value=rem.get("enabled", True), key=f"rem_en_{rem['id']}", label_visibility="collapsed")
-                if new_en != rem.get("enabled", True):
-                    st.session_state.clock_reminders[idx]["enabled"] = new_en
-                    _sync_reminders_to_cloud()
-            with col_del:
-                if st.button("🗑️", key=f"rem_del_{rem['id']}"):
-                    st.session_state.clock_reminders.pop(idx)
-                    _sync_reminders_to_cloud()
-                    st.rerun()
 
 
 lang = st.session_state.language
@@ -896,11 +811,6 @@ with st.sidebar:
     if st.button(t["new_chat"], use_container_width=True):
         _reset_new_chat()
         st.rerun()
-
-    active_rems = [r for r in st.session_state.clock_reminders if r.get("enabled", True)]
-    rem_lbl = f"{t['reminders_btn']} ({len(active_rems)})" if active_rems else t["reminders_btn"]
-    if st.button(rem_lbl, use_container_width=True, key="sb_reminders_btn"):
-        _open_reminders_dialog()
 
     profile = st.session_state.patient_profile
     if profile:
@@ -1535,123 +1445,4 @@ if user_text or uploaded_files or recorded_audio:
     st.rerun()
 
 
-# ---------------------------------------------------------------------------
-# Live Clock-App Alarm Ticker (Web Audio Chime + In-App Alarm Banner)
-# ---------------------------------------------------------------------------
-enabled_reminders = [r for r in st.session_state.clock_reminders if r.get("enabled", True)]
-if enabled_reminders:
-    rems_json = json.dumps(enabled_reminders)
-    components.html(
-        f"""
-        <script>
-        (function() {{
-            const reminders = {rems_json};
-            const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-            const parentDoc = window.parent.document;
 
-            function stopAlarmAudio() {{
-                if (window.parent.__cureaiBeepTimer) {{
-                    clearInterval(window.parent.__cureaiBeepTimer);
-                    window.parent.__cureaiBeepTimer = null;
-                }}
-                if (window.parent.__cureaiBeepStopTimeout) {{
-                    clearTimeout(window.parent.__cureaiBeepStopTimeout);
-                    window.parent.__cureaiBeepStopTimeout = null;
-                }}
-                if (window.parent.__cureaiAudioCtx) {{
-                    try {{ window.parent.__cureaiAudioCtx.close(); }} catch (e) {{}}
-                    window.parent.__cureaiAudioCtx = null;
-                }}
-            }}
-
-            function playSingleBeep(ctx) {{
-                try {{
-                    [880, 1046.5].forEach((freq, i) => {{
-                        const osc = ctx.createOscillator();
-                        const gain = ctx.createGain();
-                        osc.type = "sine";
-                        osc.frequency.value = freq;
-                        gain.gain.setValueAtTime(0.22, ctx.currentTime + i * 0.14);
-                        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.14 + 0.18);
-                        osc.connect(gain);
-                        gain.connect(ctx.destination);
-                        osc.start(ctx.currentTime + i * 0.14);
-                        osc.stop(ctx.currentTime + i * 0.14 + 0.19);
-                    }});
-                }} catch (e) {{}}
-            }}
-
-            function startTenSecondAlarm() {{
-                stopAlarmAudio();
-                try {{
-                    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-                    window.parent.__cureaiAudioCtx = ctx;
-                    playSingleBeep(ctx);
-                    window.parent.__cureaiBeepTimer = setInterval(() => {{
-                        playSingleBeep(ctx);
-                    }}, 800);
-                    window.parent.__cureaiBeepStopTimeout = setTimeout(() => {{
-                        stopAlarmAudio();
-                    }}, 10000);
-                }} catch (e) {{}}
-            }}
-
-            function showAlarmBanner(rem) {{
-                startTenSecondAlarm();
-                if ("Notification" in window && Notification.permission === "granted") {{
-                    new Notification("⏰ CureAI Reminder: " + rem.title, {{ body: rem.task }});
-                }}
-                let old = parentDoc.getElementById("cureai-clock-alarm");
-                if (old) old.remove();
-                const banner = parentDoc.createElement("div");
-                banner.id = "cureai-clock-alarm";
-                banner.style.cssText = (
-                    "position:fixed;top:16px;right:16px;z-index:999999;" +
-                    "background:linear-gradient(135deg,#0F766E,#134E4A);color:#fff;" +
-                    "padding:14px 18px;border-radius:14px;box-shadow:0 10px 25px rgba(0,0,0,0.28);" +
-                    "font-family:Inter,sans-serif;max-width:340px;"
-                );
-                banner.innerHTML = (
-                    "<div style='font-weight:800;font-size:15px;margin-bottom:4px;'>⏰ " + rem.time_str + " — " + rem.title + "</div>" +
-                    "<div style='font-size:13px;opacity:0.95;margin-bottom:10px;'>" + rem.task + "</div>" +
-                    "<button id='cureai-stop-alarm' style='background:#EF4444;color:#fff;border:none;padding:6px 14px;border-radius:999px;font-weight:700;cursor:pointer;'>🛑 Stop Alarm</button>"
-                );
-                parentDoc.body.appendChild(banner);
-                const btn = parentDoc.getElementById("cureai-stop-alarm");
-                if (btn) btn.onclick = () => {{
-                    stopAlarmAudio();
-                    banner.remove();
-                }};
-            }}
-
-            if (window.parent.__cureaiClockTimer) {{
-                clearInterval(window.parent.__cureaiClockTimer);
-            }}
-            window.parent.__cureaiFiredKeys = window.parent.__cureaiFiredKeys || {{}};
-
-            window.parent.__cureaiClockTimer = setInterval(() => {{
-                const now = new Date();
-                const hhmm = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
-                const todayName = dayNames[now.getDay()];
-                const todayIso = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
-
-                reminders.forEach(rem => {{
-                    if (rem.time_str !== hhmm) return;
-                    const matchMode = (
-                        rem.mode === "Every day" ||
-                        (rem.mode === "Select days" && Array.isArray(rem.days) && rem.days.includes(todayName)) ||
-                        (rem.mode === "Specific date" && rem.date === todayIso)
-                    );
-                    if (!matchMode) return;
-                    const fireKey = rem.id + "_" + todayIso + "_" + hhmm;
-                    if (!window.parent.__cureaiFiredKeys[fireKey]) {{
-                        window.parent.__cureaiFiredKeys[fireKey] = true;
-                        showAlarmBanner(rem);
-                    }}
-                }});
-            }}, 1000);
-        }})();
-        </script>
-        """,
-        height=0,
-    )
