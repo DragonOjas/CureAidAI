@@ -49,7 +49,6 @@ from services import (
     transcribe_voice_to_soap,
 )
 from utils import (
-    DEMO_PATIENT_PROFILE,
     QUICK_PROMPT_CARDS_BY_LANG,
     SUPPORTED_LANGUAGES,
     UI_TEXT,
@@ -123,6 +122,50 @@ def _sync_reminders_to_cloud() -> None:
             firestore_save_reminders(user["uid"], user["id_token"], st.session_state.clock_reminders)
         except Exception:
             pass
+
+
+def _summarize_payload_for_memory(payload: dict[str, Any]) -> str:
+    """Serialize an assistant payload into concise text for THIS conversation's memory."""
+    kind = payload.get("kind", "text")
+    if kind == "lab":
+        ext = payload.get("extraction", {})
+        bms = ext.get("biomarkers", [])
+        bm_lines = [
+            f"{b.get('test_name')}: {b.get('value')} {b.get('unit')} (Ref: {b.get('reference_range')}, Status: {b.get('status')})"
+            for b in bms
+        ]
+        return (
+            f"[Uploaded Lab Report: {ext.get('lab_name', 'Lab')} ({ext.get('report_date', '')})]\n"
+            f"Detailed Summary: {ext.get('overall_summary', '')}\n"
+            f"Biomarkers:\n" + "\n".join(bm_lines)
+        )
+    if kind == "triage":
+        tr = payload.get("triage", {})
+        return f"[Triage: {tr.get('urgency_level', '')}] {tr.get('clinical_reasoning', '')}"
+    if kind == "drug_safety":
+        rep = payload.get("report", {})
+        return f"[Drug Check: {rep.get('overall_risk', '')}] " + "; ".join(rep.get("counseling_points", []))
+    if kind == "soap":
+        sp = payload.get("soap", {})
+        return f"[SOAP Assessment] {sp.get('assessment', '')} Plan: {sp.get('plan', '')}"
+    if kind == "scheduler":
+        sc = payload.get("schedule", {})
+        return f"[Care Schedule] {sc.get('agent_summary', '')}"
+    return str(payload.get("content", ""))
+
+
+def _sync_memory_from_messages(messages: list[dict[str, Any]]) -> Any:
+    """Rebuild ConversationBufferMemory strictly from a single conversation's messages."""
+    mem = create_copilot_memory()
+    pending_u = ""
+    for msg in messages:
+        if msg.get("role") == "user":
+            pending_u = str(msg.get("content", ""))
+        elif msg.get("role") == "assistant":
+            out_txt = _summarize_payload_for_memory(msg)
+            mem.save_context({"input": pending_u or "Uploaded medical report / query"}, {"output": out_txt})
+            pending_u = ""
+    return mem
 
 
 def _reset_new_chat() -> None:
@@ -199,16 +242,6 @@ elif "code" in st.query_params and st.session_state.auth_user is None:
     except Exception as exc:
         st.query_params.clear()
         st.error(f"Google Sign-In Error: {exc}")
-
-
-def _load_demo_patient() -> None:
-    st.session_state.patient_profile = copy.deepcopy(DEMO_PATIENT_PROFILE)
-    if st.session_state.get("auth_user"):
-        try:
-            u = st.session_state.auth_user
-            firestore_save_profile(u["uid"], u["id_token"], st.session_state.patient_profile)
-        except Exception:
-            pass
 
 
 @st.cache_resource
@@ -869,10 +902,6 @@ with st.sidebar:
     if st.button(rem_lbl, use_container_width=True, key="sb_reminders_btn"):
         _open_reminders_dialog()
 
-    if st.button(t["load_demo"], type="primary", use_container_width=True):
-        _load_demo_patient()
-        st.toast(t["demo_toast"], icon="🩺")
-
     profile = st.session_state.patient_profile
     if profile:
         st.success(f"**{profile['name']}** ({profile['age']}y / {profile['sex']})")
@@ -892,6 +921,7 @@ with st.sidebar:
                 st.session_state.current_conv_id = cid
                 st.session_state.current_conv_title = conv["title"]
                 st.session_state.chat_messages = list(conv["messages"])
+                st.session_state.copilot_memory = _sync_memory_from_messages(st.session_state.chat_messages)
                 st.session_state.pending_job = None
                 st.rerun()
     else:
@@ -945,11 +975,11 @@ with st.sidebar:
 
 
 # ---------------------------------------------------------------------------
-# Top Header Row (Welcome/Back Left, Shield/Lang/Theme/Demo Right)
+# Top Header Row (Welcome/Back Left, Shield/Lang/Theme Right)
 # ---------------------------------------------------------------------------
 in_chat_mode = bool(st.session_state.chat_messages or st.session_state.pending_job)
 
-top_l, top_shield, top_lang, top_theme, top_demo = st.columns([3.8, 1.45, 1.5, 0.65, 0.95], vertical_alignment="center")
+top_l, top_shield, top_lang, top_theme = st.columns([4.2, 1.55, 1.55, 0.7], vertical_alignment="center")
 with top_l:
     if in_chat_mode:
         if st.button(t["back_home"], key="top_back_btn"):
@@ -976,11 +1006,6 @@ with top_theme:
     theme_icon = "☀️" if is_dark else "🌙"
     if st.button(theme_icon, key="top_theme_btn", use_container_width=True):
         st.session_state.appearance = "Light" if is_dark else "Dark"
-        st.rerun()
-with top_demo:
-    if st.button(t["demo_btn"], use_container_width=True):
-        _load_demo_patient()
-        st.toast(t["demo_toast"], icon="🩺")
         st.rerun()
 
 
@@ -1049,7 +1074,8 @@ def _render_assistant_payload(payload: dict[str, Any], msg_idx: int = 0) -> None
 
     elif kind == "lab":
         ext = payload["extraction"]
-        st.info(f"**{ext['lab_name']}** ({ext['report_date']}) — {ext['overall_summary']}")
+        st.markdown(f"### 📋 Detailed Report Summary — {ext['lab_name']} ({ext['report_date']})")
+        st.info(ext["overall_summary"])
         bms = ext.get("biomarkers", [])
         if bms:
             total_n = len(bms)
@@ -1361,6 +1387,9 @@ if in_chat_mode:
 
                 combined_text = j_text or voice_transcript
                 intent = detect_clinical_intent(combined_text, has_files=bool(j_files))
+                has_prior_context = len(st.session_state.chat_messages) > 1
+                if not j_files and has_prior_context and intent not in ("voice_soap", "scheduler"):
+                    intent = "copilot"
                 msg_id = len(st.session_state.chat_messages)
 
                 if intent == "lab_parser" and j_files:
@@ -1435,6 +1464,14 @@ if in_chat_mode:
 
                 thinking_slot.empty()
                 _render_assistant_payload(payload, msg_idx=len(st.session_state.chat_messages))
+                if payload.get("kind") != "text":
+                    last_u = ""
+                    if st.session_state.chat_messages and st.session_state.chat_messages[-1].get("role") == "user":
+                        last_u = str(st.session_state.chat_messages[-1].get("content", ""))
+                    st.session_state.copilot_memory.save_context(
+                        {"input": last_u or "Uploaded medical report / query"},
+                        {"output": _summarize_payload_for_memory(payload)},
+                    )
                 st.session_state.chat_messages.append(payload)
                 _persist_active_conversation()
             except Exception as exc:
