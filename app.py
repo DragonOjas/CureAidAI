@@ -981,29 +981,26 @@ def _render_assistant_payload(payload: dict[str, Any], msg_idx: int = 0) -> None
         )
         st.html(
             f"""
-            <div style="overflow-x:auto;padding:4px 0;">
-            <svg width="100%" height="96" viewBox="0 0 680 96" xmlns="http://www.w3.org/2000/svg" style="max-width:680px;height:auto;font-family:Inter,sans-serif;">
-              <defs>
-                <marker id="t_arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
-                  <path d="M0,0 L0,6 L6,3 z" fill="#64748B"/>
-                </marker>
-              </defs>
-              <rect x="8" y="22" width="145" height="50" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
-              <text x="80" y="45" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A8A">User Symptoms</text>
-              <text x="80" y="61" text-anchor="middle" font-size="10.5" fill="#1D4ED8">PII &amp; Safety Guard</text>
-              <line x1="153" y1="47" x2="188" y2="47" stroke="#64748B" stroke-width="1.5" marker-end="url(#t_arr)"/>
-              <rect x="193" y="22" width="145" height="50" rx="10" fill="#F3E8FF" stroke="#9333EA" stroke-width="1.5"/>
-              <text x="265" y="45" text-anchor="middle" font-size="12" font-weight="700" fill="#581C87">Hybrid AI Triage</text>
-              <text x="265" y="61" text-anchor="middle" font-size="10.5" fill="#6B21A8">HF + Gemini Check</text>
-              <line x1="338" y1="47" x2="373" y2="47" stroke="#64748B" stroke-width="1.5" marker-end="url(#t_arr)"/>
-              <rect x="378" y="22" width="128" height="50" rx="10" fill="{urg_bg}" stroke="{urg_bd}" stroke-width="1.5"/>
-              <text x="442" y="44" text-anchor="middle" font-size="11" font-weight="700" fill="{urg_fg}">Urgency Level</text>
-              <text x="442" y="61" text-anchor="middle" font-size="12" font-weight="800" fill="{urg_fg}">{urg}</text>
-              <line x1="506" y1="47" x2="538" y2="47" stroke="#64748B" stroke-width="1.5" marker-end="url(#t_arr)"/>
-              <rect x="543" y="22" width="128" height="50" rx="10" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
-              <text x="607" y="45" text-anchor="middle" font-size="12" font-weight="700" fill="#0F766E">Care Plan</text>
-              <text x="607" y="61" text-anchor="middle" font-size="10.5" fill="#134E4A">6-Step Guidance</text>
-            </svg>
+            <div style="display:flex;align-items:center;gap:8px;overflow-x:auto;padding:8px 4px;font-family:Inter,sans-serif;">
+              <div style="min-width:128px;padding:8px 12px;border-radius:10px;background:#EFF6FF;border:1.5px solid #3B82F6;text-align:center;">
+                <div style="font-size:12px;font-weight:700;color:#1E3A8A;">User Symptoms</div>
+                <div style="font-size:10.5px;color:#1D4ED8;">PII &amp; Safety Guard</div>
+              </div>
+              <div style="font-size:18px;font-weight:700;color:#64748B;">➔</div>
+              <div style="min-width:128px;padding:8px 12px;border-radius:10px;background:#F3E8FF;border:1.5px solid #9333EA;text-align:center;">
+                <div style="font-size:12px;font-weight:700;color:#581C87;">Hybrid AI Triage</div>
+                <div style="font-size:10.5px;color:#6B21A8;">HF + Gemini Check</div>
+              </div>
+              <div style="font-size:18px;font-weight:700;color:#64748B;">➔</div>
+              <div style="min-width:118px;padding:8px 12px;border-radius:10px;background:{urg_bg};border:1.5px solid {urg_bd};text-align:center;">
+                <div style="font-size:10.5px;font-weight:700;color:{urg_fg};">Urgency Level</div>
+                <div style="font-size:12px;font-weight:800;color:{urg_fg};">{urg}</div>
+              </div>
+              <div style="font-size:18px;font-weight:700;color:#64748B;">➔</div>
+              <div style="min-width:118px;padding:8px 12px;border-radius:10px;background:#F0FDFA;border:1.5px solid #0F766E;text-align:center;">
+                <div style="font-size:12px;font-weight:700;color:#0F766E;">Care Plan</div>
+                <div style="font-size:10.5px;color:#134E4A;">6-Step Guidance</div>
+              </div>
             </div>
             """
         )
@@ -1042,48 +1039,23 @@ def _render_assistant_payload(payload: dict[str, Any], msg_idx: int = 0) -> None
         st.markdown(f"**{t['lab_flow_title']}**")
         st.html(
             f"""
-            <div style="overflow-x:auto;padding:4px 0;">
-            <svg width="100%" height="175" viewBox="0 0 680 175" xmlns="http://www.w3.org/2000/svg" style="max-width:680px;height:auto;font-family:Inter,sans-serif;">
-              <defs>
-                <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
-                  <path d="M0,0 L0,6 L6,3 z" fill="#64748B"/>
-                </marker>
-              </defs>
-              <!-- Step 1: Uploaded Report -->
-              <rect x="10" y="60" width="125" height="52" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
-              <text x="72" y="83" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A8A">Lab Report</text>
-              <text x="72" y="100" text-anchor="middle" font-size="11" fill="#1D4ED8">{total_n} Key Tests</text>
-              <line x1="135" y1="86" x2="175" y2="86" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-              <!-- Step 2: Branches -->
-              <line x1="175" y1="24" x2="175" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
-              <line x1="175" y1="24" x2="215" y2="24" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-              <line x1="175" y1="65" x2="215" y2="65" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-              <line x1="175" y1="107" x2="215" y2="107" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-              <line x1="175" y1="148" x2="215" y2="148" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-              <!-- Normal -->
-              <rect x="220" y="7" width="175" height="34" rx="8" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
-              <text x="307" y="28" text-anchor="middle" font-size="12" font-weight="700" fill="#166534">NORMAL: {norm_n}</text>
-              <!-- Low -->
-              <rect x="220" y="48" width="175" height="34" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
-              <text x="307" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">LOW: {low_n}</text>
-              <!-- High -->
-              <rect x="220" y="90" width="175" height="34" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
-              <text x="307" y="111" text-anchor="middle" font-size="12" font-weight="700" fill="#92400E">HIGH: {high_n}</text>
-              <!-- Critical -->
-              <rect x="220" y="131" width="175" height="34" rx="8" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
-              <text x="307" y="152" text-anchor="middle" font-size="12" font-weight="700" fill="#991B1B">CRITICAL: {crit_n}</text>
-              <!-- Merge to Next Step -->
-              <line x1="395" y1="24" x2="435" y2="24" stroke="#94A3B8" stroke-width="1.5"/>
-              <line x1="395" y1="65" x2="435" y2="65" stroke="#94A3B8" stroke-width="1.5"/>
-              <line x1="395" y1="107" x2="435" y2="107" stroke="#94A3B8" stroke-width="1.5"/>
-              <line x1="395" y1="148" x2="435" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
-              <line x1="435" y1="24" x2="435" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
-              <line x1="435" y1="86" x2="475" y2="86" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-              <!-- Step 3: Action -->
-              <rect x="480" y="56" width="188" height="60" rx="10" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.6"/>
-              <text x="574" y="81" text-anchor="middle" font-size="12" font-weight="700" fill="#0F766E">Recommended Action</text>
-              <text x="574" y="100" text-anchor="middle" font-size="11" font-weight="600" fill="#134E4A">{next_step}</text>
-            </svg>
+            <div style="display:flex;align-items:center;gap:10px;overflow-x:auto;padding:8px 4px;font-family:Inter,sans-serif;">
+              <div style="min-width:120px;padding:10px 12px;border-radius:10px;background:#EFF6FF;border:1.5px solid #3B82F6;text-align:center;">
+                <div style="font-size:12px;font-weight:700;color:#1E3A8A;">Lab Report</div>
+                <div style="font-size:11px;color:#1D4ED8;">{total_n} Key Tests</div>
+              </div>
+              <div style="font-size:18px;font-weight:700;color:#64748B;">➔</div>
+              <div style="display:flex;flex-direction:column;gap:5px;min-width:155px;">
+                <div style="padding:5px 10px;border-radius:7px;background:#DCFCE7;border:1.2px solid #16A34A;color:#166534;font-size:11.5px;font-weight:700;text-align:center;">NORMAL: {norm_n}</div>
+                <div style="padding:5px 10px;border-radius:7px;background:#DBEAFE;border:1.2px solid #2563EB;color:#1E40AF;font-size:11.5px;font-weight:700;text-align:center;">LOW: {low_n}</div>
+                <div style="padding:5px 10px;border-radius:7px;background:#FEF3C7;border:1.2px solid #D97706;color:#92400E;font-size:11.5px;font-weight:700;text-align:center;">HIGH: {high_n}</div>
+                <div style="padding:5px 10px;border-radius:7px;background:#FEE2E2;border:1.2px solid #DC2626;color:#991B1B;font-size:11.5px;font-weight:700;text-align:center;">CRITICAL: {crit_n}</div>
+              </div>
+              <div style="font-size:18px;font-weight:700;color:#64748B;">➔</div>
+              <div style="min-width:165px;padding:10px 12px;border-radius:10px;background:#F0FDFA;border:1.6px solid #0F766E;text-align:center;">
+                <div style="font-size:12px;font-weight:700;color:#0F766E;">Recommended Action</div>
+                <div style="font-size:11px;font-weight:600;color:#134E4A;margin-top:2px;">{next_step}</div>
+              </div>
             </div>
             """
         )
