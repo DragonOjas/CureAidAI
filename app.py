@@ -114,15 +114,20 @@ def _summarize_payload_for_memory(payload: dict[str, Any]) -> str:
     kind = payload.get("kind", "text")
     if kind == "lab":
         ext = payload.get("extraction", {})
+        fname = payload.get("filename", "uploaded report")
         bms = ext.get("biomarkers", [])
         bm_lines = [
-            f"{b.get('test_name')}: {b.get('value')} {b.get('unit')} (Ref: {b.get('reference_range')}, Status: {b.get('status')})"
+            f"{b.get('test_name')}: {b.get('value')} {b.get('unit')} (Ref: {b.get('reference_range')}, Status: {b.get('status')}) - {b.get('clinical_note', '')}"
             for b in bms
         ]
         return (
-            f"[Uploaded Lab Report: {ext.get('lab_name', 'Lab')} ({ext.get('report_date', '')})]\n"
+            f"[Uploaded File: {fname} | Lab: {ext.get('lab_name', 'Lab')} ({ext.get('report_date', '')})]\n"
             f"Detailed Summary: {ext.get('overall_summary', '')}\n"
-            f"Biomarkers:\n" + "\n".join(bm_lines)
+            f"Biomarkers:\n" + "\n".join(bm_lines) + "\n"
+            f"What To Do: {'; '.join(ext.get('what_to_do', []))}\n"
+            f"What To Avoid: {'; '.join(ext.get('what_to_avoid', []))}\n"
+            f"Medicines/Items: {'; '.join(ext.get('medicines_to_take', []))} | Timing: {ext.get('when_to_take_medicine', '')}\n"
+            f"Precautions: {'; '.join(ext.get('precautions', []))} | See Doctor: {ext.get('when_to_see_doctor', '')}"
         )
     if kind == "triage":
         tr = payload.get("triage", {})
@@ -1310,6 +1315,7 @@ if in_chat_mode:
                     payload: dict[str, Any] = {
                         "role": "assistant",
                         "kind": "lab",
+                        "filename": f0.name,
                         "route_label": t["nav_lab"],
                         "extraction": ext.model_dump(),
                         "telemetry": tel,
@@ -1358,6 +1364,8 @@ if in_chat_mode:
                         "msg_id": msg_id,
                     }
                 else:
+                    if has_prior_context and not st.session_state.copilot_memory.load_memory_variables({}).get("chat_history"):
+                        st.session_state.copilot_memory = _sync_memory_from_messages(st.session_state.chat_messages[:-1])
                     reply, tel = ask_health_copilot(
                         combined_text,
                         st.session_state.copilot_memory,
