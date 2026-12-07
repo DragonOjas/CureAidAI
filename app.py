@@ -1089,10 +1089,10 @@ def _render_assistant_payload(payload: dict[str, Any], msg_idx: int = 0) -> None
                 else "All Extracted Values Normal"
             )
             st.markdown(f"**{t['lab_flow_title']}**")
-            st.markdown(
+            components.html(
                 f"""
-                <div style="overflow-x:auto;padding:8px 0;">
-                <svg width="680" height="175" viewBox="0 0 680 175" xmlns="http://www.w3.org/2000/svg" style="font-family:Inter,sans-serif;">
+                <div style="overflow-x:auto;padding:4px 0;background:transparent;">
+                <svg width="100%" height="175" viewBox="0 0 680 175" xmlns="http://www.w3.org/2000/svg" style="max-width:680px;height:auto;font-family:Inter,sans-serif;">
                   <defs>
                     <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
                       <path d="M0,0 L0,6 L6,3 z" fill="#64748B"/>
@@ -1135,7 +1135,7 @@ def _render_assistant_payload(payload: dict[str, Any], msg_idx: int = 0) -> None
                 </svg>
                 </div>
                 """,
-                unsafe_allow_html=True,
+                height=190,
             )
 
             df = pd.DataFrame(bms)
