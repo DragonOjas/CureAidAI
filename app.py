@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from datetime import datetime, time as dt_time
+import html as html_lib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import threading
@@ -971,6 +972,42 @@ def _render_assistant_payload(payload: dict[str, Any], msg_idx: int = 0) -> None
             )
         elif tr["urgency_level"] == "URGENT":
             st.warning(f"⚠️ **URGENT**")
+
+        urg = html_lib.escape(str(tr.get("urgency_level", "ROUTINE")))
+        urg_bg, urg_bd, urg_fg = (
+            ("#FEE2E2", "#DC2626", "#991B1B")
+            if urg == "EMERGENCY"
+            else (("#FEF3C7", "#D97706", "#92400E") if urg == "URGENT" else ("#DCFCE7", "#16A34A", "#166534"))
+        )
+        st.html(
+            f"""
+            <div style="overflow-x:auto;padding:4px 0;">
+            <svg width="100%" height="96" viewBox="0 0 680 96" xmlns="http://www.w3.org/2000/svg" style="max-width:680px;height:auto;font-family:Inter,sans-serif;">
+              <defs>
+                <marker id="t_arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L6,3 z" fill="#64748B"/>
+                </marker>
+              </defs>
+              <rect x="8" y="22" width="145" height="50" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
+              <text x="80" y="45" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A8A">User Symptoms</text>
+              <text x="80" y="61" text-anchor="middle" font-size="10.5" fill="#1D4ED8">PII &amp; Safety Guard</text>
+              <line x1="153" y1="47" x2="188" y2="47" stroke="#64748B" stroke-width="1.5" marker-end="url(#t_arr)"/>
+              <rect x="193" y="22" width="145" height="50" rx="10" fill="#F3E8FF" stroke="#9333EA" stroke-width="1.5"/>
+              <text x="265" y="45" text-anchor="middle" font-size="12" font-weight="700" fill="#581C87">Hybrid AI Triage</text>
+              <text x="265" y="61" text-anchor="middle" font-size="10.5" fill="#6B21A8">HF + Gemini Check</text>
+              <line x1="338" y1="47" x2="373" y2="47" stroke="#64748B" stroke-width="1.5" marker-end="url(#t_arr)"/>
+              <rect x="378" y="22" width="128" height="50" rx="10" fill="{urg_bg}" stroke="{urg_bd}" stroke-width="1.5"/>
+              <text x="442" y="44" text-anchor="middle" font-size="11" font-weight="700" fill="{urg_fg}">Urgency Level</text>
+              <text x="442" y="61" text-anchor="middle" font-size="12" font-weight="800" fill="{urg_fg}">{urg}</text>
+              <line x1="506" y1="47" x2="538" y2="47" stroke="#64748B" stroke-width="1.5" marker-end="url(#t_arr)"/>
+              <rect x="543" y="22" width="128" height="50" rx="10" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+              <text x="607" y="45" text-anchor="middle" font-size="12" font-weight="700" fill="#0F766E">Care Plan</text>
+              <text x="607" y="61" text-anchor="middle" font-size="10.5" fill="#134E4A">6-Step Guidance</text>
+            </svg>
+            </div>
+            """
+        )
+
         st.markdown(f"**{t['triage_summary']}** {tr['clinical_summary']}")
 
         def _render_list_sec(heading: str, items: list[str]) -> None:
@@ -992,79 +1029,103 @@ def _render_assistant_payload(payload: dict[str, Any], msg_idx: int = 0) -> None
         st.markdown(f"### 📋 Detailed Report Summary — {ext['lab_name']} ({ext['report_date']})")
         st.info(ext["overall_summary"])
         bms = ext.get("biomarkers", [])
+        total_n = len(bms)
+        norm_n = sum(1 for b in bms if str(b.get("status", "")).upper() == "NORMAL")
+        low_n = sum(1 for b in bms if str(b.get("status", "")).upper() == "LOW")
+        high_n = sum(1 for b in bms if str(b.get("status", "")).upper() == "HIGH")
+        crit_n = sum(1 for b in bms if str(b.get("status", "")).upper() == "CRITICAL")
+        next_step = (
+            "Consult Doctor Promptly"
+            if (crit_n + high_n + low_n) > 0
+            else ("All Extracted Values Normal" if total_n > 0 else "Review Summary & Plan")
+        )
+        st.markdown(f"**{t['lab_flow_title']}**")
+        st.html(
+            f"""
+            <div style="overflow-x:auto;padding:4px 0;">
+            <svg width="100%" height="175" viewBox="0 0 680 175" xmlns="http://www.w3.org/2000/svg" style="max-width:680px;height:auto;font-family:Inter,sans-serif;">
+              <defs>
+                <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L6,3 z" fill="#64748B"/>
+                </marker>
+              </defs>
+              <!-- Step 1: Uploaded Report -->
+              <rect x="10" y="60" width="125" height="52" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
+              <text x="72" y="83" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A8A">Lab Report</text>
+              <text x="72" y="100" text-anchor="middle" font-size="11" fill="#1D4ED8">{total_n} Key Tests</text>
+              <line x1="135" y1="86" x2="175" y2="86" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+              <!-- Step 2: Branches -->
+              <line x1="175" y1="24" x2="175" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
+              <line x1="175" y1="24" x2="215" y2="24" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+              <line x1="175" y1="65" x2="215" y2="65" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+              <line x1="175" y1="107" x2="215" y2="107" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+              <line x1="175" y1="148" x2="215" y2="148" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+              <!-- Normal -->
+              <rect x="220" y="7" width="175" height="34" rx="8" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
+              <text x="307" y="28" text-anchor="middle" font-size="12" font-weight="700" fill="#166534">NORMAL: {norm_n}</text>
+              <!-- Low -->
+              <rect x="220" y="48" width="175" height="34" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+              <text x="307" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">LOW: {low_n}</text>
+              <!-- High -->
+              <rect x="220" y="90" width="175" height="34" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+              <text x="307" y="111" text-anchor="middle" font-size="12" font-weight="700" fill="#92400E">HIGH: {high_n}</text>
+              <!-- Critical -->
+              <rect x="220" y="131" width="175" height="34" rx="8" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
+              <text x="307" y="152" text-anchor="middle" font-size="12" font-weight="700" fill="#991B1B">CRITICAL: {crit_n}</text>
+              <!-- Merge to Next Step -->
+              <line x1="395" y1="24" x2="435" y2="24" stroke="#94A3B8" stroke-width="1.5"/>
+              <line x1="395" y1="65" x2="435" y2="65" stroke="#94A3B8" stroke-width="1.5"/>
+              <line x1="395" y1="107" x2="435" y2="107" stroke="#94A3B8" stroke-width="1.5"/>
+              <line x1="395" y1="148" x2="435" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
+              <line x1="435" y1="24" x2="435" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
+              <line x1="435" y1="86" x2="475" y2="86" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
+              <!-- Step 3: Action -->
+              <rect x="480" y="56" width="188" height="60" rx="10" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.6"/>
+              <text x="574" y="81" text-anchor="middle" font-size="12" font-weight="700" fill="#0F766E">Recommended Action</text>
+              <text x="574" y="100" text-anchor="middle" font-size="11" font-weight="600" fill="#134E4A">{next_step}</text>
+            </svg>
+            </div>
+            """
+        )
+
         if bms:
-            total_n = len(bms)
-            norm_n = sum(1 for b in bms if b.get("status") == "NORMAL")
-            low_n = sum(1 for b in bms if b.get("status") == "LOW")
-            high_n = sum(1 for b in bms if b.get("status") == "HIGH")
-            crit_n = sum(1 for b in bms if b.get("status") == "CRITICAL")
-            next_step = (
-                "Consult Doctor Promptly"
-                if (crit_n + high_n + low_n) > 0
-                else "All Extracted Values Normal"
-            )
-            st.markdown(f"**{t['lab_flow_title']}**")
-            components.html(
+            badge_styles = {
+                "CRITICAL": "background:#FEE2E2;color:#991B1B;font-weight:700;",
+                "HIGH": "background:#FEF3C7;color:#92400E;font-weight:700;",
+                "LOW": "background:#DBEAFE;color:#1E40AF;font-weight:700;",
+                "NORMAL": "background:#DCFCE7;color:#166534;font-weight:600;",
+            }
+            rows_html = []
+            for b in bms:
+                st_val = str(b.get("status", "NORMAL")).upper()
+                b_css = badge_styles.get(st_val, "background:#F1F5F9;color:#0F172A;")
+                rows_html.append(
+                    f"<tr>"
+                    f"<td style='padding:8px 10px;border-bottom:1px solid {border_col};font-weight:600;'>{html_lib.escape(str(b.get('test_name', '')))}</td>"
+                    f"<td style='padding:8px 10px;border-bottom:1px solid {border_col};white-space:nowrap;'>{html_lib.escape(str(b.get('value', '')))} {html_lib.escape(str(b.get('unit', '')))}</td>"
+                    f"<td style='padding:8px 10px;border-bottom:1px solid {border_col};white-space:nowrap;'>{html_lib.escape(str(b.get('reference_range', '')))}</td>"
+                    f"<td style='padding:8px 10px;border-bottom:1px solid {border_col};'><span style='{b_css}padding:3px 9px;border-radius:999px;font-size:0.76rem;'>{html_lib.escape(st_val)}</span></td>"
+                    f"<td style='padding:8px 10px;border-bottom:1px solid {border_col};font-size:0.84rem;'>{html_lib.escape(str(b.get('clinical_note', '')))}</td>"
+                    f"</tr>"
+                )
+            st.html(
                 f"""
-                <div style="overflow-x:auto;padding:4px 0;background:transparent;">
-                <svg width="100%" height="175" viewBox="0 0 680 175" xmlns="http://www.w3.org/2000/svg" style="max-width:680px;height:auto;font-family:Inter,sans-serif;">
-                  <defs>
-                    <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
-                      <path d="M0,0 L0,6 L6,3 z" fill="#64748B"/>
-                    </marker>
-                  </defs>
-                  <!-- Step 1: Uploaded Report -->
-                  <rect x="10" y="60" width="125" height="52" rx="10" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.5"/>
-                  <text x="72" y="83" text-anchor="middle" font-size="12" font-weight="700" fill="#1E3A8A">Lab Report</text>
-                  <text x="72" y="100" text-anchor="middle" font-size="11" fill="#1D4ED8">{total_n} Key Tests</text>
-                  <line x1="135" y1="86" x2="175" y2="86" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-                  <!-- Step 2: Branches -->
-                  <line x1="175" y1="24" x2="175" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
-                  <line x1="175" y1="24" x2="215" y2="24" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-                  <line x1="175" y1="65" x2="215" y2="65" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-                  <line x1="175" y1="107" x2="215" y2="107" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-                  <line x1="175" y1="148" x2="215" y2="148" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-                  <!-- Normal -->
-                  <rect x="220" y="7" width="175" height="34" rx="8" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
-                  <text x="307" y="28" text-anchor="middle" font-size="12" font-weight="700" fill="#166534">NORMAL: {norm_n}</text>
-                  <!-- Low -->
-                  <rect x="220" y="48" width="175" height="34" rx="8" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
-                  <text x="307" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#1E40AF">LOW: {low_n}</text>
-                  <!-- High -->
-                  <rect x="220" y="90" width="175" height="34" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
-                  <text x="307" y="111" text-anchor="middle" font-size="12" font-weight="700" fill="#92400E">HIGH: {high_n}</text>
-                  <!-- Critical -->
-                  <rect x="220" y="131" width="175" height="34" rx="8" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
-                  <text x="307" y="152" text-anchor="middle" font-size="12" font-weight="700" fill="#991B1B">CRITICAL: {crit_n}</text>
-                  <!-- Merge to Next Step -->
-                  <line x1="395" y1="24" x2="435" y2="24" stroke="#94A3B8" stroke-width="1.5"/>
-                  <line x1="395" y1="65" x2="435" y2="65" stroke="#94A3B8" stroke-width="1.5"/>
-                  <line x1="395" y1="107" x2="435" y2="107" stroke="#94A3B8" stroke-width="1.5"/>
-                  <line x1="395" y1="148" x2="435" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
-                  <line x1="435" y1="24" x2="435" y2="148" stroke="#94A3B8" stroke-width="1.5"/>
-                  <line x1="435" y1="86" x2="475" y2="86" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr)"/>
-                  <!-- Step 3: Action -->
-                  <rect x="480" y="56" width="188" height="60" rx="10" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.6"/>
-                  <text x="574" y="81" text-anchor="middle" font-size="12" font-weight="700" fill="#0F766E">Recommended Action</text>
-                  <text x="574" y="100" text-anchor="middle" font-size="11" font-weight="600" fill="#134E4A">{next_step}</text>
-                </svg>
+                <div style="overflow-x:auto;border:1px solid {border_col};border-radius:12px;margin:8px 0 12px 0;background:{card_bg};">
+                <table style="width:100%;border-collapse:collapse;font-size:0.86rem;color:{text_main};text-align:left;">
+                  <thead>
+                    <tr style="background:{'rgba(30,41,59,0.7)' if is_dark else '#F8FAFC'};border-bottom:1px solid {border_col};">
+                      <th style="padding:9px 10px;">Test</th>
+                      <th style="padding:9px 10px;">Value</th>
+                      <th style="padding:9px 10px;">Reference</th>
+                      <th style="padding:9px 10px;">Status</th>
+                      <th style="padding:9px 10px;">Clinical Note</th>
+                    </tr>
+                  </thead>
+                  <tbody>{''.join(rows_html)}</tbody>
+                </table>
                 </div>
-                """,
-                height=190,
+                """
             )
-
-            df = pd.DataFrame(bms)
-
-            def _status_style(val: str) -> str:
-                styles = {
-                    "CRITICAL": "background-color:#FEE2E2;color:#991B1B;font-weight:bold;",
-                    "HIGH": "background-color:#FEF3C7;color:#92400E;font-weight:bold;",
-                    "LOW": "background-color:#DBEAFE;color:#1E40AF;font-weight:bold;",
-                    "NORMAL": "background-color:#DCFCE7;color:#166534;",
-                }
-                return styles.get(val, "")
-
-            st.dataframe(df.style.map(_status_style, subset=["status"]), use_container_width=True)
 
         def _render_lab_sec(heading: str, items: list[str]) -> None:
             if items:
